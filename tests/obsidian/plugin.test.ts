@@ -11,11 +11,19 @@ jest.mock("obsidian", () => {
 
 	class MockControl<T> {
 		value: unknown;
+		inputEl = {
+			value: "",
+			addEventListener: (event: string, callback: () => unknown) => {
+				if (event === "change") this.commit = callback;
+			},
+		};
+		commit?: () => unknown;
 		disabled: boolean[] = [];
 		onChangeHandler?: (value: T) => unknown;
 		onClickHandler?: () => unknown;
 		setValue(value: unknown) {
 			this.value = value;
+			this.inputEl.value = String(value);
 			return this;
 		}
 		setButtonText(value: string) {
@@ -61,6 +69,9 @@ jest.mock("obsidian", () => {
 		}
 		addText(callback: (control: MockControl<string>) => void) {
 			this.text = new MockControl<string>();
+			const control = this.text;
+			control.commit = () =>
+				control.onChangeHandler?.(control.inputEl.value);
 			callback(this.text);
 			return this;
 		}
@@ -165,6 +176,7 @@ jest.mock("obsidian", () => {
 
 import {
 	Notice,
+	Platform,
 	requestUrl,
 	Setting,
 	type App,
@@ -175,9 +187,13 @@ import YTranscriptPlugin, {
 	DEFAULT_SETTINGS,
 	YTranscriptSettingTab,
 } from "src/obsidian/plugin";
+import { InsertTranscriptCommand } from "src/obsidian/commands/insert-transcript";
+import { PromptModal } from "src/obsidian/modals/prompt-modal";
 
 interface MockControl<T> {
 	value: unknown;
+	inputEl: { value: string };
+	commit?: () => unknown;
 	disabled: boolean[];
 	onChangeHandler?: (value: T) => unknown;
 	onClickHandler?: () => unknown;
@@ -247,6 +263,28 @@ beforeEach(() => {
 });
 
 describe("YTranscriptPlugin lifecycle", () => {
+	it("keeps caption settings available on mobile without desktop surfaces", async () => {
+		const desktop = jest.replaceProperty(Platform, "isDesktopApp", false);
+		try {
+			const { app, plugin } = makePlugin();
+			await plugin.onload();
+			new YTranscriptSettingTab(app, plugin).display();
+			expect(plugin.statusBarItems).toHaveLength(0);
+			expect(settings().map((entry) => entry.name)).toEqual([
+				"Timestamp interval",
+				"Language",
+				"Country",
+				"Open transcript in",
+			]);
+			expect(plugin.commands.map((entry) => entry.id)).toContain(
+				"insert-youtube-transcript",
+			);
+			expect(requestUrl).not.toHaveBeenCalled();
+		} finally {
+			desktop.restore();
+		}
+	});
+
 	it("registers the stable views, commands, and settings tab", async () => {
 		const { plugin } = makePlugin();
 		await plugin.onload();
@@ -284,16 +322,188 @@ describe("YTranscriptPlugin lifecycle", () => {
 		expect(plugin.savedData).toEqual(plugin.settings);
 	});
 
-	it("detaches only the transcript view on unload", () => {
-		const { plugin, workspace } = makePlugin();
-		plugin.onunload();
-		expect(workspace.detachLeavesOfType).toHaveBeenCalledWith(
-			"transcript-view",
+	it.each([0, -1, 2.5, "12x", "1e2", null, {}, [4], true, 2 ** 53])(
+		"recovers safely from invalid persisted timestamp interval %j",
+		async (timestampMod) => {
+			const { plugin } = makePlugin();
+			plugin.mockData = { timestampMod, lang: "zh" };
+			await plugin.loadSettings();
+			expect(plugin.settings.timestampMod).toBe(
+				DEFAULT_SETTINGS.timestampMod,
+			);
+			expect(plugin.settings.lang).toBe("zh");
+			expect(plugin.savedData).toBeNull();
+		},
+	);
+
+	it("restores a legacy decimal string as a numeric interval", async () => {
+		const { plugin } = makePlugin();
+		plugin.mockData = { timestampMod: "17" };
+		await plugin.loadSettings();
+		expect(plugin.settings.timestampMod).toBe(17);
+	});
+
+	it("persists rapid interval edits in order even when the first write is slow", async () => {
+		const { plugin } = makePlugin();
+		await plugin.loadSettings();
+		let complete!: () => void;
+		const slow = new Promise<void>((resolve) => {
+			complete = resolve;
+		});
+		let stored = 0;
+		jest.spyOn(plugin, "saveData").mockImplementation(async (data) => {
+			const interval = data.timestampMod;
+			if (interval === 2) await slow;
+			stored = interval;
+		});
+		plugin.settings.timestampMod = 2;
+		const first = plugin.saveSettings();
+		await Promise.resolve();
+		plugin.settings.timestampMod = 3;
+		const second = plugin.saveSettings();
+		complete();
+		await Promise.all([first, second]);
+		expect(stored).toBe(3);
+	});
+
+	it("reports a failed save without details and allows the next edit to persist", async () => {
+		const { plugin } = makePlugin();
+		await plugin.loadSettings();
+		jest.spyOn(plugin, "saveData").mockRejectedValueOnce(
+			new Error("private file path"),
 		);
+		await plugin.saveSettings();
+		expect(notices()).toEqual(["Could not save Video2Knowledge settings."]);
+		plugin.settings.timestampMod = 9;
+		await plugin.saveSettings();
+		expect(plugin.savedData).toMatchObject({ timestampMod: 9 });
+	});
+
+	it("leaves open panels to Obsidian when unloaded", async () => {
+		const { plugin, workspace } = makePlugin();
+		await plugin.onload();
+		plugin.onunload();
+		expect(workspace.detachLeavesOfType).not.toHaveBeenCalled();
+	});
+
+	it("ignores a pending panel fetch after unloading and reloading", async () => {
+		const { plugin, workspace } = makePlugin();
+		await plugin.onload();
+		const fetch = jest.spyOn(plugin, "getTranscript").mockResolvedValue({
+			title: "Old request",
+			lines: [],
+		});
+		const pending = plugin.openView(
+			"https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+		);
+		expect(fetch).toHaveBeenCalledTimes(1);
+		plugin.onunload();
+		await plugin.onload();
+		await pending;
+		expect(workspace.getRightLeaf).not.toHaveBeenCalled();
+		await plugin.openView("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+		expect(workspace.revealLeaf).toHaveBeenCalledTimes(1);
+	});
+
+	it("discards panel data if the plugin unloads while Obsidian reveals a deferred leaf", async () => {
+		const { plugin, workspace, leaf } = makePlugin();
+		await plugin.onload();
+		jest.spyOn(plugin, "getTranscript").mockResolvedValue({
+			title: "Example",
+			lines: [],
+		});
+		workspace.revealLeaf.mockImplementationOnce(async () => {
+			await Promise.resolve();
+			plugin.onunload();
+		});
+		await plugin.openView("https://youtu.be/dQw4w9WgXcQ");
+		expect(workspace.revealLeaf).toHaveBeenCalledWith(leaf);
+		expect(leaf.setEphemeralState).not.toHaveBeenCalled();
+	});
+
+	it("ignores a URL submitted from the previous plugin session", async () => {
+		const { plugin } = makePlugin();
+		await plugin.onload();
+		const prompt = jest
+			.spyOn(PromptModal.prototype, "openAndGetValue")
+			.mockImplementation(async (resolve) => {
+				plugin.onunload();
+				resolve("https://youtu.be/dQw4w9WgXcQ");
+			});
+		try {
+			const open = jest.spyOn(plugin, "openView").mockResolvedValue();
+			const command = plugin.commands.find(
+				(entry) => entry.id === "transcript-from-prompt",
+			)!;
+			await (command.callback as () => Promise<void>)();
+			expect(prompt).toHaveBeenCalledTimes(1);
+			expect(open).not.toHaveBeenCalled();
+		} finally {
+			prompt.mockRestore();
+		}
+	});
+
+	it("invalidates the target of a running command across reloads", async () => {
+		const { plugin } = makePlugin();
+		await plugin.onload();
+		const execute = jest
+			.spyOn(InsertTranscriptCommand.prototype, "execute")
+			.mockResolvedValue();
+		try {
+			const command = plugin.commands.find(
+				(entry) => entry.id === "insert-youtube-transcript",
+			)!;
+			const file = { path: "Sample.md" };
+			const run = command.editorCallback as (
+				editor: unknown,
+				ctx: unknown,
+			) => Promise<void>;
+			await run({}, { file });
+			const getTarget = execute.mock.calls[0][2]!;
+			expect(getTarget()).toBe(file);
+			plugin.onunload();
+			await plugin.onload();
+			expect(getTarget()).toBeNull();
+		} finally {
+			execute.mockRestore();
+		}
 	});
 });
 
 describe("YTranscriptSettingTab", () => {
+	it("saves only committed positive integers and restores the last valid value", async () => {
+		const { app, plugin } = makePlugin();
+		await plugin.loadSettings();
+		const save = jest.spyOn(plugin, "saveSettings");
+		new YTranscriptSettingTab(app, plugin).display();
+		const interval = settings().find(
+			(entry) => entry.name === "Timestamp interval",
+		)!.text!;
+		interval.inputEl.value = "12";
+		await interval.commit!();
+		expect(plugin.settings.timestampMod).toBe(12);
+		for (const invalid of [
+			"",
+			" ",
+			"0",
+			"-2",
+			"5x",
+			"1e3",
+			"1.5",
+			"9007199254740992",
+		]) {
+			interval.inputEl.value = invalid;
+			await interval.commit!();
+			expect(plugin.settings.timestampMod).toBe(12);
+			expect(interval.inputEl.value).toBe("12");
+		}
+		expect(save).toHaveBeenCalledTimes(1);
+		const reloaded = makePlugin().plugin;
+		reloaded.mockData = plugin.savedData;
+		await reloaded.loadSettings();
+		expect(reloaded.settings.timestampMod).toBe(12);
+	});
+
 	it("renders all settings and performs a bounded connection check", async () => {
 		const { app, plugin } = makePlugin();
 		plugin.settings = { ...DEFAULT_SETTINGS };
@@ -341,9 +551,11 @@ describe("YTranscriptSettingTab", () => {
 		const tab = new YTranscriptSettingTab(app, plugin);
 		tab.display();
 
-		await settings()
-			.find((entry) => entry.name === "Timestamp interval")
-			?.text?.onChangeHandler?.("invalid");
+		const interval = settings().find(
+			(entry) => entry.name === "Timestamp interval",
+		)!.text!;
+		interval.inputEl.value = "7";
+		await interval.commit!();
 		await settings()
 			.find((entry) => entry.name === "Language")
 			?.text?.onChangeHandler?.("zh");
@@ -367,7 +579,7 @@ describe("YTranscriptSettingTab", () => {
 			?.toggle?.onChangeHandler?.(true);
 
 		expect(plugin.settings).toMatchObject({
-			timestampMod: 5,
+			timestampMod: 7,
 			lang: "zh",
 			country: "CN",
 			openLocation: "split",

@@ -3,11 +3,23 @@ import { ItemView, Menu, Notice, WorkspaceLeaf, setIcon } from "obsidian";
 import { getTranscriptBlocks } from "src/transcript/blocks";
 import { formatTimestamp } from "src/transcript/timestamp";
 import type { TranscriptBlock, TranscriptResponse } from "src/transcript/types";
+import { buildTimestampUrl } from "src/youtube/url";
 
 import { highlightText } from "../highlight";
 import type YTranscriptPlugin from "../plugin";
+import { parseTimestampInterval } from "../timestamp-interval";
 
 export const TRANSCRIPT_TYPE_VIEW = "transcript-view";
+
+async function copyToClipboard(text: string, successMessage: string) {
+	try {
+		await navigator.clipboard.writeText(text);
+	} catch {
+		new Notice("Could not copy to clipboard.");
+		return;
+	}
+	new Notice(successMessage);
+}
 
 export class TranscriptView extends ItemView {
 	plugin: YTranscriptPlugin;
@@ -65,7 +77,7 @@ export class TranscriptView extends ItemView {
 		const actionsEl = headerEl.createEl("div", {
 			cls: "yt-transcript__actions",
 		});
-		this.renderSearchInput(actionsEl, url, transcript, timestampMod);
+		this.renderSearchInput(actionsEl);
 		this.renderIntervalInput(actionsEl);
 		this.renderCopyAllButton(actionsEl);
 
@@ -76,15 +88,10 @@ export class TranscriptView extends ItemView {
 		this.dataContainerEl = this.contentEl.createEl("div", {
 			cls: "yt-transcript__blocks",
 		});
-		this.renderTranscriptionBlocks(url, transcript, timestampMod, "");
+		this.renderTranscriptionBlocks();
 	}
 
-	private renderSearchInput(
-		parentEl: HTMLElement,
-		url: string,
-		data: TranscriptResponse,
-		timestampMod: number,
-	) {
+	private renderSearchInput(parentEl: HTMLElement) {
 		const wrapperEl = parentEl.createEl("div", {
 			cls: "yt-transcript__search",
 		});
@@ -97,10 +104,9 @@ export class TranscriptView extends ItemView {
 		});
 		searchInputEl.type = "text";
 		searchInputEl.placeholder = "Search transcript";
-		searchInputEl.addEventListener("input", (e) => {
-			const value = (e.target as HTMLInputElement).value;
-			this.currentSearch = value;
-			this.renderTranscriptionBlocks(url, data, timestampMod, value);
+		searchInputEl.addEventListener("input", () => {
+			this.currentSearch = searchInputEl.value;
+			this.renderTranscriptionBlocks();
 		});
 	}
 
@@ -121,22 +127,15 @@ export class TranscriptView extends ItemView {
 		input.step = "1";
 		input.value = String(this.currentTimestampMod ?? 5);
 		input.addEventListener("change", async () => {
-			const parsed = Number.parseInt(input.value, 10);
-			if (Number.isNaN(parsed) || parsed < 1) {
+			const parsed = parseTimestampInterval(input.value);
+			if (parsed === null) {
 				input.value = String(this.currentTimestampMod ?? 5);
 				return;
 			}
 			this.currentTimestampMod = parsed;
 			this.plugin.settings.timestampMod = parsed;
+			this.renderTranscriptionBlocks();
 			await this.plugin.saveSettings();
-			if (this.currentUrl && this.currentData) {
-				this.renderTranscriptionBlocks(
-					this.currentUrl,
-					this.currentData,
-					parsed,
-					this.currentSearch,
-				);
-			}
 		});
 	}
 
@@ -166,57 +165,51 @@ export class TranscriptView extends ItemView {
 		);
 	}
 
-	private copyAll() {
-		if (
-			!this.currentUrl ||
-			!this.currentData ||
-			this.currentTimestampMod === undefined
-		)
-			return;
-		const blocks = getTranscriptBlocks(
+	private getFilteredBlocks(): TranscriptBlock[] {
+		if (!this.currentData || this.currentTimestampMod === undefined)
+			return [];
+		const search = this.currentSearch.toLowerCase();
+		return getTranscriptBlocks(
 			this.currentData.lines,
 			this.currentTimestampMod,
-		).filter((block) =>
-			block.quote
-				.toLowerCase()
-				.includes(this.currentSearch.toLowerCase()),
+		).filter((block) => block.quote.toLowerCase().includes(search));
+	}
+
+	private copyAll() {
+		if (!this.currentUrl) return;
+		return this.copyBlocks(
+			this.currentUrl,
+			this.getFilteredBlocks(),
+			this.currentSearch,
 		);
+	}
+
+	private copyBlocks(url: string, blocks: TranscriptBlock[], search: string) {
 		if (blocks.length === 0) return;
-		navigator.clipboard.writeText(
-			this.formatContentToPaste(this.currentUrl, blocks),
-		);
-		new Notice(
-			this.currentSearch
+		const text = blocks
+			.map((block) => {
+				const { quote, quoteTimeOffset } = block;
+				const href = buildTimestampUrl(url, quoteTimeOffset);
+				return `[${formatTimestamp(quoteTimeOffset)}](${href}) ${quote}`;
+			})
+			.join("\n");
+		return copyToClipboard(
+			text,
+			search
 				? `Copied ${blocks.length} matching blocks`
 				: "Copied transcript",
 		);
 	}
 
-	private formatContentToPaste(url: string, blocks: TranscriptBlock[]) {
-		return blocks
-			.map((block) => {
-				const { quote, quoteTimeOffset } = block;
-				const href = url + "&t=" + Math.floor(quoteTimeOffset / 1000);
-				return `[${formatTimestamp(quoteTimeOffset)}](${href}) ${quote}`;
-			})
-			.join("\n");
-	}
-
-	private renderTranscriptionBlocks(
-		url: string,
-		data: TranscriptResponse,
-		timestampMod: number,
-		searchValue: string,
-	) {
+	private renderTranscriptionBlocks() {
 		const dataContainerEl = this.dataContainerEl;
-		if (dataContainerEl === undefined) return;
+		const url = this.currentUrl;
+		if (!dataContainerEl || !url) return;
 
 		dataContainerEl.empty();
 
-		const transcriptBlocks = getTranscriptBlocks(data.lines, timestampMod);
-		const filteredBlocks = transcriptBlocks.filter((block) =>
-			block.quote.toLowerCase().includes(searchValue.toLowerCase()),
-		);
+		const searchValue = this.currentSearch;
+		const filteredBlocks = this.getFilteredBlocks();
 
 		this.updateMatchCount(searchValue, filteredBlocks.length);
 
@@ -228,6 +221,9 @@ export class TranscriptView extends ItemView {
 			return;
 		}
 
+		const copyVisibleBlocks = () =>
+			this.copyBlocks(url, filteredBlocks, searchValue);
+
 		filteredBlocks.forEach((block) => {
 			const { quote, quoteTimeOffset } = block;
 			const blockContainerEl = createEl("div", {
@@ -235,13 +231,11 @@ export class TranscriptView extends ItemView {
 			});
 			blockContainerEl.draggable = true;
 
-			const timestampHref =
-				url + "&t=" + Math.floor(quoteTimeOffset / 1000);
 			const linkEl = createEl("a", {
 				text: formatTimestamp(quoteTimeOffset),
 				cls: "external-link",
 				attr: {
-					href: timestampHref,
+					href: buildTimestampUrl(url, quoteTimeOffset),
 				},
 			});
 
@@ -250,12 +244,9 @@ export class TranscriptView extends ItemView {
 				title: "Click to copy",
 			});
 
-			span.addEventListener("click", (event) => {
-				const target = event.target as HTMLElement;
-				if (target !== null) {
-					navigator.clipboard.writeText(target.textContent ?? "");
-				}
-			});
+			span.addEventListener("click", () =>
+				copyToClipboard(quote, "Copied transcript block"),
+			);
 
 			if (searchValue !== "") highlightText(span, searchValue);
 
@@ -277,11 +268,7 @@ export class TranscriptView extends ItemView {
 				(event: MouseEvent) => {
 					const menu = new Menu();
 					menu.addItem((item) =>
-						item.setTitle("Copy all").onClick(() => {
-							navigator.clipboard.writeText(
-								this.formatContentToPaste(url, filteredBlocks),
-							);
-						}),
+						item.setTitle("Copy all").onClick(copyVisibleBlocks),
 					);
 					menu.showAtPosition({ x: event.clientX, y: event.clientY });
 				},

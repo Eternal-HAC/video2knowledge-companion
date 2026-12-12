@@ -51,7 +51,10 @@
 - [x] 增加无依赖的发布元数据/资产校验脚本，建立全仓库 Prettier 基线。
 - [x] 完成发布候选静态构建、三件套哈希和 ZIP 内容验收。
 - [x] 完成隔离 Vault 全部插件命令验收：覆盖直连字幕、旧 YouTube 本地 ASR、平台中立 Bilibili 多 P、本地 DeepSeek 摘要、重复执行、目标切换、歧义 marker、插件重载、失败不写入及双任务状态栏。Web Clipper 属于独立浏览器扩展人工闸门。
-- [ ] 创建 GitHub Release、上传资产和提交社区目录；必须单独授权后才能执行。
+- [x] 发布 [GitHub Release 0.7.0](https://github.com/Eternal-HAC/video2knowledge-companion/releases/tag/0.7.0)，核实独立资产与 ZIP 一致。
+- [x] 在上游仓库提交[衍生插件公开许可请求 #93](https://github.com/lstrzepek/obsidian-yt-transcript/issues/93)。
+- [ ] 确认 GitHub 关联、原作者公开许可及署名，通过 Obsidian Community 面板取得申请回执。
+- [ ] 处理官方审核结果，验证公开目录中可以搜索、安装并启用插件。
 
 ## v0.7 — Beta Hardening
 
@@ -65,5 +68,14 @@
 - [x] 隔离 Vault 已通过真实后端联合流程、单任务状态栏和插件重载；独立 loopback 模拟服务已在原生 UI 中稳定保持转录与摘要两个并发任务，验证 2→1→0 状态栏生命周期与 Stop waiting 不发送后端取消。
 - [x] 真实 DeepSeek 摘要通过保存配置、单次提交与独立 YSummary 区域完成联合验收。
 - [ ] Web Clipper UI 验收仍受浏览器扩展控制策略限制，保留外部人工闸门。
+
+## v0.7.1 稳定性
+
+- [x] 设置和侧栏采用相同的正整数校验，处理已有异常设置和快速连续保存。
+- [x] 校验搜索结果、短链接、已有时间参数和剪贴板失败反馈。
+- [x] 覆盖延迟视图加载、卸载后旧回调失效及移动端设置，核实 0.16.0 API 类型兼容性。
+- [x] 通过全量自动化和本地候选 ZIP 校验。
+- [x] 在隔离 Vault 验证插件启用、设置保存、两次应用重载后面板位置和笔记完整性。
+- [ ] 经项目所有者确认后发布版本，核对远端资产。
 
 > 各阶段实现方式与优先级可能随审计结果调整。

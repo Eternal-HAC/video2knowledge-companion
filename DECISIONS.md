@@ -230,3 +230,10 @@
 2. **外部脏工作区边界**：上述最小修复涉及 `Video2Knowledge-next/backend/main.py` 与 `tests/test_api.py`，两者当前都有大规模外部未提交改动。本项目只记录根因和验收规格，不在冲突文件上叠加修改。
 3. **Web Clipper 自动化边界**：已安装扩展的 manifest 明确入口与快捷键，但 Chrome 页面自动化不能触发扩展命令，且浏览器策略拒绝访问 `chrome-extension://` 并明确禁止换通道绕过。该项继续作为人工验收闸门；不能把“扩展已安装”写成模板导入或剪藏通过。
 4. **隔离 Vault 命令闸门关闭**：插件自身六个命令的真实或受控模拟验收范围已经覆盖，v0.6 路线图中的“隔离 Vault 全部真实命令验收”可以标记完成。Web Clipper 与 GitHub Release 仍分别保留独立闸门。
+
+## 2026-12-12 社区收录与 0.7.1 候选
+
+1. 采用 [Obsidian Community 官方面板](https://docs.obsidian.md/community-directory/set-up-and-claim) 办理首次收录。仓库继承 YTranscript 1.4.0 的代码和 Git 历史，按[衍生项目政策](https://docs.obsidian.md/community-directory/developer-policies#Forks)核对公开书面许可和原作者贡献署名。上游于 2026-10-11 UTC 发布 1.5.0，当前不符合长期停更例外。[许可请求 #93](https://github.com/lstrzepek/obsidian-yt-transcript/issues/93) 仍待原作者答复。
+2. 0.7.1 最低版本定为 0.16.0，保留历史映射。使用官方 [0.15.0 类型](https://github.com/obsidianmd/obsidian-api/blob/eceb33bd752f26db38f6d97088389b8e82626fdb/obsidian.d.ts#L3745) 检查现有源码发现标签页、分屏重载不兼容，[0.16.0 类型](https://github.com/obsidianmd/obsidian-api/blob/6b2138aa28fb6d6f58f78e6fabec02186fdc0f82/obsidian.d.ts#L3946) 全部通过。桌面端负责本地服务诊断和任务状态栏。
+3. [延迟视图](https://docs.obsidian.md/plugins/guides/defer-views) 完成显示后才传递临时字幕。卸载时由 Obsidian 管理面板布局，旧请求失效，禁止旧结果写入笔记。字幕正文继续仅在内存中传递，重载验收只要求布局和用户笔记保留。
+4. 时间戳间隔只接受可安全表示的正整数。无效输入回退到上次有效值，存量异常值采用默认值 5。按编辑顺序持久化设置。显示和复制链接共用 `buildTimestampUrl`，所有复制入口等待写入成功再提示，错误使用固定文案。

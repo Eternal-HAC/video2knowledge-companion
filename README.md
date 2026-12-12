@@ -4,7 +4,7 @@ Video2Knowledge Companion captures video transcripts in your notes. It can fetch
 
 The plugin preserves user-authored content by writing generated text only inside controlled transcript and summary regions.
 
-Install version 0.7.0 manually from [GitHub Releases](https://github.com/Eternal-HAC/video2knowledge-companion/releases/tag/0.7.0).
+Install [Video2Knowledge Companion 0.7.1](https://github.com/Eternal-HAC/video2knowledge-companion/releases/tag/0.7.1) manually. This release requires Obsidian 0.16.0 or newer for tab and split view support.
 
 ## Features
 
@@ -27,6 +27,12 @@ Fetches public YouTube captions directly. The URL is prefilled from the current 
 
 This command is available on desktop and mobile.
 
+### Transcript panel
+
+Open the panel from a selected YouTube URL or the URL prompt. Set **Every** to the number of lines you want per timestamp. Use a positive whole number. The panel saves your choice for future transcripts.
+
+Search narrows the visible blocks. **Copy all** copies the current results as timestamped Markdown. Clicking a block, including a highlighted word, copies the whole block as plain text.
+
 ### Insert YouTube transcript using local ASR
 
 Sends the selected YouTube URL to a Video2Knowledge service running on the same computer. This command requires the desktop app and a running local service.
@@ -43,7 +49,7 @@ Local-service commands show a persistent progress notice and mirror bounded prog
 
 Requests a detailed Markdown note from the local service for a public YouTube or Bilibili video. Multi-part Bilibili videos use the same explicit part-selection flow as local transcription. The plugin sends an empty API-key field; credentials remain owned and resolved by the local service. The command never stores a DeepSeek key or Bilibili cookie in the plugin.
 
-This command requires the desktop app, a running local service, and DeepSeek configured in that service.
+This command requires the desktop app, a running local service, and a DeepSeek account configured in that service. The service sends transcript content to DeepSeek for summarization. API usage may incur charges.
 
 ## Installation
 
@@ -125,7 +131,7 @@ Local service behavior, media downloads, model storage, provider configuration, 
 
 | Plugin baseline                        | Local service                                       | Validation                                                                                                     |
 | -------------------------------------- | --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| 0.6.0 plus current v0.7 hardening work | VideoToNo 1.4.2 / Video2Knowledge-next v1.4.2-v2k.1 | Health, YouTube subtitles, Whisper base ASR, public Bilibili single-part and explicit multi-part transcription |
+| 0.6.0 with v0.7 hardening (2026-10-23) | VideoToNo 1.4.2 / Video2Knowledge-next v1.4.2-v2k.1 | Health, YouTube subtitles, Whisper base ASR, public Bilibili single-part and explicit multi-part transcription |
 
 The client validates the service identity and response shapes. It does not treat an arbitrary HTTP server on the configured port as compatible. Other backend versions may work, but are not part of the current verified matrix.
 
@@ -178,7 +184,7 @@ Release artifacts are `main.js`, `manifest.json`, and `styles.css`. A convenienc
 
 ## Attribution
 
-This project is derived from [obsidian-yt-transcript](https://github.com/lstrzepek/obsidian-yt-transcript) by Łukasz Strzępek and retains its MIT license and Git history. See [UPSTREAM.md](UPSTREAM.md) for the tracked upstream baseline and relationship. The current project repository is [Eternal-HAC/video2knowledge-companion](https://github.com/Eternal-HAC/video2knowledge-companion).
+[Łukasz Strzępek](https://github.com/lstrzepek) is the original author of [obsidian-yt-transcript](https://github.com/lstrzepek/obsidian-yt-transcript) and a contributor to Video2Knowledge Companion through the code inherited from that project. We retain the upstream MIT license, copyright notice, and Git history. See [UPSTREAM.md](UPSTREAM.md) for the baseline and [Eternal-HAC/video2knowledge-companion](https://github.com/Eternal-HAC/video2knowledge-companion) for the current project.
 
 ## License
 

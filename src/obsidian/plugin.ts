@@ -2,9 +2,11 @@ import {
 	App,
 	Editor,
 	Notice,
+	Platform,
 	Plugin,
 	PluginSettingTab,
 	Setting,
+	type TFile,
 	type WorkspaceLeaf,
 } from "obsidian";
 
@@ -33,6 +35,7 @@ import {
 	LocalTaskStatusTracker,
 } from "./local-task-progress";
 import { PromptModal } from "./modals/prompt-modal";
+import { parseTimestampInterval } from "./timestamp-interval";
 import { obsidianVideo2KnowledgeTransport } from "./video2knowledge-transport";
 import { TRANSCRIPT_TYPE_VIEW, TranscriptView } from "./views/transcript-view";
 
@@ -55,18 +58,20 @@ export const DEFAULT_SETTINGS: YTranscriptSettings = {
 
 export default class YTranscriptPlugin extends Plugin {
 	settings!: YTranscriptSettings;
+	private generation = 0;
+	private pendingSave = Promise.resolve();
 	private insertTranscriptCommand!: InsertTranscriptCommand;
 	private insertAsrTranscriptCommand!: InsertAsrTranscriptCommand;
 	private insertLocalTranscriptCommand!: InsertAsrTranscriptCommand;
 	private insertDeepSeekSummaryCommand!: InsertDeepSeekSummaryCommand;
 
-	async onload() {
-		await this.loadSettings();
+	private createTaskProgressFactory() {
+		if (!Platform.isDesktopApp) return;
 		const statusBarItem = this.addStatusBarItem();
 		statusBarItem.setAttribute("role", "status");
 		statusBarItem.setAttribute("aria-live", "polite");
 		statusBarItem.style.display = "none";
-		const createProgress = createTrackedLocalTaskProgressFactory(
+		return createTrackedLocalTaskProgressFactory(
 			new LocalTaskStatusTracker({
 				setMessage: (message) => statusBarItem.setText(message),
 				setVisible: (visible) => {
@@ -74,7 +79,15 @@ export default class YTranscriptPlugin extends Plugin {
 				},
 			}),
 		);
+	}
 
+	async onload() {
+		const generation = this.generation;
+		const currentFile = (ctx: { file: TFile | null }) =>
+			this.generation === generation ? ctx.file : null;
+		await this.loadSettings();
+		if (generation !== this.generation) return;
+		const createProgress = this.createTaskProgressFactory();
 		this.insertTranscriptCommand = new InsertTranscriptCommand(this);
 		this.insertAsrTranscriptCommand = new InsertAsrTranscriptCommand({
 			app: this.app,
@@ -112,11 +125,11 @@ export default class YTranscriptPlugin extends Plugin {
 			name: "Get YouTube transcript from url prompt",
 			callback: async () => {
 				const prompt = new PromptModal(this.app);
-				const url: string = await new Promise((resolve) =>
-					prompt.openAndGetValue(resolve, () => {}),
+				const url = await new Promise<string>((resolve) =>
+					prompt.openAndGetValue(resolve, () => resolve("")),
 				);
-				if (url) {
-					this.openView(url);
+				if (url && generation === this.generation) {
+					await this.openView(url);
 				}
 			},
 		});
@@ -128,7 +141,7 @@ export default class YTranscriptPlugin extends Plugin {
 				await this.insertTranscriptCommand.execute(
 					editor,
 					ctx.file,
-					() => ctx.file,
+					() => currentFile(ctx),
 				);
 			},
 		});
@@ -140,7 +153,7 @@ export default class YTranscriptPlugin extends Plugin {
 				await this.insertAsrTranscriptCommand.execute(
 					editor,
 					ctx.file,
-					() => ctx.file,
+					() => currentFile(ctx),
 				);
 			},
 		});
@@ -152,7 +165,7 @@ export default class YTranscriptPlugin extends Plugin {
 				await this.insertLocalTranscriptCommand.execute(
 					editor,
 					ctx.file,
-					() => ctx.file,
+					() => currentFile(ctx),
 				);
 			},
 		});
@@ -164,7 +177,7 @@ export default class YTranscriptPlugin extends Plugin {
 				await this.insertDeepSeekSummaryCommand.execute(
 					editor,
 					ctx.file,
-					() => ctx.file,
+					() => currentFile(ctx),
 				);
 			},
 		});
@@ -192,14 +205,19 @@ export default class YTranscriptPlugin extends Plugin {
 			return;
 		}
 
+		const generation = this.generation;
 		const notice = new Notice("Fetching transcript…", 0);
 		try {
 			const transcript = await this.getTranscript(url);
+			if (generation !== this.generation) return;
 			const leaf = this.getOpenLeaf();
 			await leaf.setViewState({ type: TRANSCRIPT_TYPE_VIEW });
-			this.app.workspace.revealLeaf(leaf);
+			if (generation !== this.generation) return;
+			await this.app.workspace.revealLeaf(leaf);
+			if (generation !== this.generation) return;
 			leaf.setEphemeralState({ url, transcript });
 		} catch (err) {
+			if (generation !== this.generation) return;
 			const message =
 				err instanceof Error ? err.message : "Unknown error";
 			new Notice(`Failed to fetch transcript: ${message}`);
@@ -224,7 +242,8 @@ export default class YTranscriptPlugin extends Plugin {
 	}
 
 	onunload() {
-		this.app.workspace.detachLeavesOfType(TRANSCRIPT_TYPE_VIEW);
+		// Invalidate pending work and let Obsidian restore the user's layout.
+		this.generation++;
 	}
 
 	async loadSettings() {
@@ -233,10 +252,19 @@ export default class YTranscriptPlugin extends Plugin {
 			DEFAULT_SETTINGS,
 			await this.loadData(),
 		);
+		this.settings.timestampMod =
+			parseTimestampInterval(this.settings.timestampMod) ??
+			DEFAULT_SETTINGS.timestampMod;
 	}
 
-	async saveSettings() {
-		await this.saveData(this.settings);
+	saveSettings(): Promise<void> {
+		const snapshot = { ...this.settings };
+		this.pendingSave = this.pendingSave
+			.then(() => this.saveData(snapshot))
+			.catch(() => {
+				new Notice("Could not save Video2Knowledge settings.");
+			});
+		return this.pendingSave;
 	}
 }
 
@@ -257,20 +285,25 @@ export class YTranscriptSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName("Timestamp interval")
-			.setDesc(
-				"Indicates how often timestamp should occur in text (1 - every line, 10 - every 10 lines)",
-			)
-			.addText((text) =>
-				text
-					.setValue(this.plugin.settings.timestampMod.toFixed())
-					.onChange(async (value) => {
-						const v = Number.parseInt(value);
-						this.plugin.settings.timestampMod = Number.isNaN(v)
-							? 5
-							: v;
-						await this.plugin.saveSettings();
-					}),
-			);
+			.setDesc("Lines per timestamp. Use 1 to timestamp every line.")
+			.addText((text) => {
+				text.setValue(String(this.plugin.settings.timestampMod));
+				text.inputEl.inputMode = "numeric";
+				text.inputEl.addEventListener("change", async () => {
+					const interval = parseTimestampInterval(text.inputEl.value);
+					const previous = this.plugin.settings.timestampMod;
+					text.setValue(String(interval ?? previous));
+					if (interval === null) {
+						new Notice(
+							"Enter a positive whole number for the timestamp interval.",
+						);
+						return;
+					}
+					if (interval === previous) return;
+					this.plugin.settings.timestampMod = interval;
+					await this.plugin.saveSettings();
+				});
+			});
 
 		new Setting(containerEl)
 			.setName("Language")
@@ -314,6 +347,8 @@ export class YTranscriptSettingTab extends PluginSettingTab {
 						await this.plugin.saveSettings();
 					}),
 			);
+
+		if (!Platform.isDesktopApp) return;
 
 		new Setting(containerEl)
 			.setName("Local ASR service URL")
