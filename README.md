@@ -4,7 +4,7 @@ Video2Knowledge Companion captures video transcripts in your notes. It can fetch
 
 The plugin preserves user-authored content by writing generated text only inside controlled transcript and summary regions.
 
-Install [Video2Knowledge Companion 0.7.1](https://github.com/Eternal-HAC/video2knowledge-companion/releases/tag/0.7.1) manually. This release requires Obsidian 0.16.0 or newer for tab and split view support.
+Install [Video2Knowledge Companion 0.8.0](https://github.com/Eternal-HAC/video2knowledge-companion/releases/tag/0.8.0) manually. This release requires Obsidian 0.16.0 or newer for tab and split view support.
 
 ## Features
 
@@ -18,6 +18,17 @@ Install [Video2Knowledge Companion 0.7.1](https://github.com/Eternal-HAC/video2k
 - Insert an optional detailed DeepSeek summary after the transcript.
 - Update controlled transcript and summary regions without replacing surrounding note content.
 - Use the companion Web Clipper template in `templates/` to create source-linked notes.
+
+## Getting started with 0.8.0
+
+If you use the local service, upgrade from 0.7.1 to prevent a download from writing to your note after you choose **Stop waiting**.
+
+1. Open a note and run **Insert YouTube transcript** from the command palette. Confirm the video link. Public YouTube captions work without the companion service.
+2. For Bilibili or speech recognition, start the desktop service and open the plugin settings. Choose **Test connection** to check its identity and version. The result stays on screen until you edit the address or leave the page. A check times out after eight seconds. It does not test a speech model or a DeepSeek account.
+3. Run **Insert video transcript using local service**. You can work on other notes while one local task runs for this note. Changing the target or its text stops the pending write.
+4. If polling or downloading an existing task fails temporarily, choose **Retry read** within 30 seconds. The plugin repeats that read once, using the same task. It never resubmits a transcription or summary automatically. If submission was uncertain, check the local app before starting another paid task.
+
+In the transcript panel, search for a phrase. **Enter** moves to the next matching block and **Shift+Enter** moves back. The arrow buttons wrap around at both ends. **Clear search** restores the full transcript. After reloading Obsidian, reopen a video from the command palette. The plugin reuses an empty, unpinned transcript panel in the selected sidebar when available.
 
 ## Commands
 
@@ -43,7 +54,7 @@ Supports public YouTube and Bilibili URLs. For a multi-part Bilibili video, the 
 
 This command requires the desktop app and a running local service.
 
-Local-service commands show a persistent progress notice and mirror bounded progress in the desktop status bar. Concurrent tasks are summarized by count so one completed task cannot hide another task that is still running. **Stop waiting** stops only the plugin's polling; it does not claim to cancel work already running in the backend.
+Local-service commands show a persistent progress notice and the desktop status bar shows how many tasks are running. **Stop waiting** stops local polling and prevents late results from changing your note. Work already submitted to the backend may continue.
 
 ### Insert DeepSeek summary using local service
 
@@ -69,6 +80,8 @@ The plugin is not yet listed in the Obsidian Community Plugins directory.
 
 ```bash
 npm ci
+npm audit --omit=dev --audit-level=moderate
+npm audit --include=dev --audit-level=high
 npm test -- --runInBand
 npm run lint
 npm run check-format
@@ -123,7 +136,7 @@ Only loopback HTTP endpoints are accepted. The plugin does not accept credential
 
 If port 8000 is already occupied, the backend may select another local port. Enter the actual `127.0.0.1` port shown by the backend, then run **Test connection** again.
 
-The first Whisper transcription may download a model and take longer than later runs. Keep the backend open while the plugin displays task progress. Selecting **Stop waiting** stops local polling only; the backend task may continue and remain available in the backend application.
+The first Whisper transcription may download a model and take longer than later runs. Keep the backend open while the plugin displays task progress. If you choose **Stop waiting**, you can check the task in Video2Knowledge. The plugin will ignore any late result.
 
 Local service behavior, media downloads, model storage, provider configuration, and provider costs are managed by Video2Knowledge, outside this plugin.
 
@@ -178,7 +191,7 @@ The repository includes an importable template under `templates/`. It stores the
 
 ## Release safety
 
-The CI workflow audits the production dependency surface, then runs tests, lint, formatting, build, and release metadata validation. The release workflow is manual and requires an exact version matching `manifest.json`. It builds from `main`, does not edit source files, and does not create commits.
+CI blocks moderate or higher findings in production dependencies and high or critical findings across the full dependency tree. It also runs tests, lint, formatting, build, and release metadata validation. The release workflow is manual and requires an exact version matching `manifest.json`. It builds from `main`, does not edit source files, and does not create commits.
 
 Release artifacts are `main.js`, `manifest.json`, and `styles.css`. A convenience ZIP may be attached in addition to the three required individual files.
 

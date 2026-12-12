@@ -304,6 +304,44 @@ function buildCommand(options: {
 }
 
 describe("InsertAsrTranscriptCommand", () => {
+	it.each([
+		"ftp://youtu.be/dQw4w9WgXcQ",
+		"https://user:pass@youtu.be/dQw4w9WgXcQ",
+	])(
+		"rejects unauthorized URL shapes before local submission",
+		async (input) => {
+			promptValue = input;
+			const { command, createRunner } = buildCommand({
+				app: makeApp().app,
+			});
+			await command.execute(makeEditor(), makeTargetFile("a.md"));
+			expect(createRunner).not.toHaveBeenCalled();
+		},
+	);
+	it("sends only the YouTube identifier without tracking or credential parameters", async () => {
+		promptValue = YOUTUBE_URL + "&token=synthetic#private";
+		const { runner, runCalls } = runnerReturning();
+		const { command } = buildCommand({ app: makeApp().app, runner });
+		await command.execute(makeEditor(), makeTargetFile("a.md"));
+		expect(runCalls[0].request.videoUrl).toBe(YOUTUBE_URL);
+	});
+	it("does not insert a late download after Stop waiting", async () => {
+		const pending = deferred();
+		const { runner } = makeRunner([pending.promise]);
+		const { command, progress, notices } = buildCommand({
+			app: makeApp().app,
+			runner,
+		});
+		const editor = makeEditor("# Original");
+		const run = command.execute(editor, makeTargetFile("a.md"));
+		await waitFor((runner.run as jest.Mock).mock.calls, 1);
+		(progress.isCancelled as jest.Mock).mockReturnValue(true);
+		pending.resolve(MARKDOWN);
+		await run;
+		expect(editor.getValue()).toBe("# Original");
+		expect(notices).toEqual([M.cancelled]);
+		expect(progress.close).toHaveBeenCalledTimes(1);
+	});
 	it("reports bounded progress and closes the progress surface", async () => {
 		const { runner, runCalls } = runnerReturning();
 		const { command, createProgress, progress } = buildCommand({
@@ -577,6 +615,7 @@ describe("InsertAsrTranscriptCommand", () => {
 		expect(editor.getValue()).toBe(original);
 		expect(notices).toHaveLength(1);
 		expect(notices[0].startsWith(M.insertPrefix)).toBe(true);
+		expect(runner.run).not.toHaveBeenCalled();
 	});
 
 	it("fails closed when the transcript contains a reserved marker", async () => {

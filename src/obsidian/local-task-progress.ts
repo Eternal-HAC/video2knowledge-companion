@@ -5,6 +5,7 @@ import type { TranscriptionTask } from "src/video2knowledge/types";
 export type LocalTaskKind = "transcription" | "summary";
 
 export interface LocalTaskProgress {
+	requestRetry?(): Promise<boolean>;
 	isCancelled(): boolean;
 	update(task: TranscriptionTask): void;
 	close(): void;
@@ -15,6 +16,7 @@ export type LocalTaskProgressFactory = (
 ) => LocalTaskProgress;
 
 export interface LocalTaskProgressSurface {
+	setRetry?: (retry: (() => void) | null) => void;
 	setMessage(message: string): void;
 	setCancelDisabled(disabled: boolean): void;
 	hide(): void;
@@ -92,15 +94,46 @@ export class LocalTaskStatusTracker {
 export class LocalTaskProgressController implements LocalTaskProgress {
 	private cancelled = false;
 	private closed = false;
+	private finishRetry?: (retry: boolean) => void;
 
 	constructor(
 		private readonly kind: LocalTaskKind,
 		private readonly surface: LocalTaskProgressSurface,
 	) {}
 
+	requestRetry(): Promise<boolean> {
+		if (
+			this.closed ||
+			this.cancelled ||
+			this.finishRetry ||
+			!this.surface.setRetry
+		)
+			return Promise.resolve(false);
+		return new Promise((resolve) => {
+			const expire = setTimeout(() => finish(false), 30000);
+			const finish = (retry: boolean) => {
+				if (this.finishRetry !== finish) return;
+				this.finishRetry = undefined;
+				clearTimeout(expire);
+				this.surface.setRetry?.(null);
+				if (retry)
+					this.surface.setMessage(
+						`${LABELS[this.kind]}: reading the same task again…`,
+					);
+				resolve(retry);
+			};
+			this.finishRetry = finish;
+			this.surface.setRetry?.(() => finish(true));
+			this.surface.setMessage(
+				`${LABELS[this.kind]}: read failed. Retry within 30 seconds without creating another task.`,
+			);
+		});
+	}
+
 	cancel(): void {
 		if (this.closed || this.cancelled) return;
 		this.cancelled = true;
+		this.finishRetry?.(false);
 		this.surface.setCancelDisabled(true);
 		this.surface.setMessage(
 			`${LABELS[this.kind]}: stopping local wait; the backend task may continue.`,
@@ -122,6 +155,7 @@ export class LocalTaskProgressController implements LocalTaskProgress {
 	close(): void {
 		if (this.closed) return;
 		this.closed = true;
+		this.finishRetry?.(false);
 		this.surface.hide();
 	}
 }
@@ -133,9 +167,21 @@ export function createLocalTaskProgress(
 	const notice = new Notice("", 0);
 	let message = `${LABELS[kind]} started…`;
 	let cancelDisabled = false;
+	let retry: (() => void) | null = null;
 	const render = () => {
 		const fragment = document.createDocumentFragment();
 		fragment.append(document.createTextNode(message));
+		if (retry) {
+			const read = document.createElement("button");
+			read.className = "video2knowledge-task-progress__cancel";
+			read.textContent = "Retry read";
+			const onRetry = retry;
+			read.addEventListener("click", (event) => {
+				event?.stopPropagation();
+				onRetry();
+			});
+			fragment.append(read);
+		}
 		const button = document.createElement("button");
 		button.className = "video2knowledge-task-progress__cancel";
 		button.textContent = "Stop waiting";
@@ -145,6 +191,9 @@ export function createLocalTaskProgress(
 		notice.setMessage(fragment);
 	};
 	const controller = new LocalTaskProgressController(kind, {
+		setRetry: (next) => {
+			retry = next;
+		},
 		setMessage: (nextMessage) => {
 			message = nextMessage;
 			render();

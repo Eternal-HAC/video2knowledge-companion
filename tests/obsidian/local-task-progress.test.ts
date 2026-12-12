@@ -168,6 +168,37 @@ describe("createLocalTaskProgress", () => {
 		global.document = originalDocument;
 	});
 
+	it.each(["Retry read", "Stop waiting", "close", "expire"])(
+		"settles the recovery prompt once on %s",
+		async (action) => {
+			jest.useFakeTimers();
+			try {
+				const progress = createLocalTaskProgress("summary");
+				const notice = (
+					Notice as unknown as { instances: MockNoticeInstance[] }
+				).instances[0];
+				const pending = progress.requestRetry!();
+				const buttons =
+					notice.messages[notice.messages.length - 1].children;
+				const retry = buttons.find(
+					(child) => child.textContent === "Retry read",
+				)!;
+				expect(retry).toBeDefined();
+				if (action === "close") progress.close();
+				else if (action === "expire") jest.advanceTimersByTime(30000);
+				else
+					buttons.find((child) => child.textContent === action)!
+						.click!();
+				retry.click!();
+				await expect(pending).resolves.toBe(action === "Retry read");
+				expect(jest.getTimerCount()).toBe(0);
+				progress.close();
+			} finally {
+				jest.useRealTimers();
+			}
+		},
+	);
+
 	it("renders a persistent cancel button and rewires it after updates", () => {
 		const progress = createLocalTaskProgress("transcription");
 		const notice = (

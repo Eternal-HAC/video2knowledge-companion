@@ -143,6 +143,39 @@ describe("Video2KnowledgeClient.health", () => {
 	});
 
 	it.each([
+		"1",
+		"1.4",
+		"1.4.2-v2k.1",
+		"v1.4.2-v2k.1",
+		"1.0.0-beta.5",
+		"1.0.0-rc.1",
+	])("accepts service version %s", async (version) => {
+		const { transport } = healthClient(
+			JSON.stringify({ status: "ok", service: "VideoToNo", version }),
+		);
+		const client = new Video2KnowledgeClient({ transport });
+		await expect(client.health()).resolves.toMatchObject({ version });
+	});
+
+	it.each([
+		"1".repeat(33),
+		"1.4.2\nprivate output",
+		"C:\\private\\notes.md",
+		"1.4.2/var/private",
+		"Bearer private-value",
+		"1.4.2-sk-private-value",
+		"1.4.2-v2k.1+private",
+	])("rejects unsafe version %p without echoing it", async (version) => {
+		const { transport } = healthClient(
+			JSON.stringify({ status: "ok", service: "VideoToNo", version }),
+		);
+		const client = new Video2KnowledgeClient({ transport });
+		const error = await captureError(client.health());
+		expect(error.kind).toBe("protocol-error");
+		expect(error.message).not.toContain(version);
+	});
+
+	it.each([
 		[
 			"a non-ok status",
 			JSON.stringify({
@@ -158,6 +191,14 @@ describe("Video2KnowledgeClient.health", () => {
 		[
 			"an empty version",
 			JSON.stringify({ status: "ok", service: "VideoToNo", version: "" }),
+		],
+		[
+			"a non-string version",
+			JSON.stringify({
+				status: "ok",
+				service: "VideoToNo",
+				version: [1],
+			}),
 		],
 		["a non-object payload", JSON.stringify(["ok"])],
 	])("rejects %s as protocol-error", async (_name, text) => {
@@ -189,17 +230,44 @@ describe("Video2KnowledgeClient.health", () => {
 		expect(error.message).not.toContain("http://127.0.0.1:8000/api/health");
 	});
 
-	it("reports a non-2xx response as http-error with the status and detail", async () => {
-		const { transport } = healthClient(
-			JSON.stringify({ detail: "boom" }),
-			503,
-		);
-		const client = new Video2KnowledgeClient({ transport });
-		const error = await captureError(client.health());
-		expect(error.kind).toBe("http-error");
-		expect(error.status).toBe(503);
-		expect(error.message).toContain("boom");
-	});
+	it.each([100, 199, 300, 503, 599])(
+		"keeps only the HTTP status %i and a fixed failure message",
+		async (status) => {
+			const { transport } = healthClient(
+				JSON.stringify({
+					detail: "private path",
+					error: "private body",
+				}),
+				status,
+			);
+			const client = new Video2KnowledgeClient({ transport });
+			const error = await captureError(client.health());
+			expect({ ...error, message: error.message }).toEqual({
+				name: "Video2KnowledgeClientError",
+				kind: "http-error",
+				status,
+				message:
+					"Video2Knowledge request failed with status " +
+					status +
+					".",
+			});
+			expect(error).not.toHaveProperty("cause");
+		},
+	);
+
+	it.each([0, 99, 200.5, 503.5, 600, NaN, Infinity])(
+		"rejects invalid transport status %p without forwarding it",
+		async (status) => {
+			const { transport } = healthClient(HEALTH_OK, status);
+			const client = new Video2KnowledgeClient({ transport });
+			const error = await captureError(client.health());
+			expect(error.kind).toBe("transport-error");
+			expect(error.status).toBeUndefined();
+			expect(error.message).toBe(
+				"Video2Knowledge transport returned an invalid response.",
+			);
+		},
+	);
 
 	it("rejects a different service identity even when status is ok", async () => {
 		const { transport } = healthClient(
@@ -228,10 +296,38 @@ describe("Video2KnowledgeClient.health", () => {
 		expect(error.message).not.toContain("video_url");
 		expect(error.message).not.toContain("sk-abcdef123456");
 		expect(error.message).not.toContain("api_key");
+		expect(error).not.toHaveProperty("cause");
+	});
+
+	it("rejects a non-record transport response even with valid fields", async () => {
+		const { transport } = createTransport(() =>
+			Object.assign([], { status: 200, text: HEALTH_OK }),
+		);
+		const client = new Video2KnowledgeClient({ transport });
+		const error = await captureError(client.health());
+		expect(error.kind).toBe("transport-error");
 	});
 });
 
 describe("Video2KnowledgeClient.startTranscription", () => {
+	it("wraps failures while reading the transport response without exposing input", async () => {
+		const { transport } = createTransport((request) => ({
+			status: 200,
+			get text(): string {
+				throw new Error(request.url + " " + request.body);
+			},
+		}));
+		const client = new Video2KnowledgeClient({ transport });
+		const error = await captureError(
+			client.startTranscription({
+				videoUrl: "https://private.example/video",
+			}),
+		);
+		expect(error.kind).toBe("transport-error");
+		expect(error.message).toBe("Video2Knowledge transport request failed.");
+		expect(error).not.toHaveProperty("cause");
+	});
+
 	it("POSTs /api/transcribe with exactly the default five fields", async () => {
 		const { transport, requests } = createTransport(() => ({
 			status: 200,
@@ -613,7 +709,7 @@ describe("Video2KnowledgeClient.getTask", () => {
 	it("percent-encodes the task id in the path", async () => {
 		const { transport, requests } = createTransport(() => ({
 			status: 200,
-			text: JSON.stringify({ status: "processing" }),
+			text: JSON.stringify({ task_id: "a/b c", status: "processing" }),
 		}));
 		const client = new Video2KnowledgeClient({ transport });
 		await client.getTask("a/b c");
@@ -640,8 +736,25 @@ describe("Video2KnowledgeClient.getTask", () => {
 			text: JSON.stringify({ status }),
 		}));
 		const client = new Video2KnowledgeClient({ transport });
-		await expect(client.getTask("t-1")).resolves.toMatchObject({ status });
+		await expect(client.getTask("t-1")).resolves.toMatchObject({
+			taskId: "t-1",
+			status,
+		});
 	});
+
+	it.each(["other-task", "T-1", " t-1 ", "", null, 1])(
+		"rejects a supplied polling task_id of %p that does not match",
+		async (taskId) => {
+			const { transport } = createTransport(() => ({
+				status: 200,
+				text: JSON.stringify({ task_id: taskId, status: "completed" }),
+			}));
+			const client = new Video2KnowledgeClient({ transport });
+			const error = await captureError(client.getTask("t-1"));
+			expect(error.kind).toBe("protocol-error");
+			expect(error.message).not.toMatch(/other-task|t-1/i);
+		},
+	);
 
 	it.each(["uploaded", "paused", "unknown"])(
 		"rejects the unknown status %s as protocol-error",
@@ -714,7 +827,7 @@ describe("Video2KnowledgeClient.getTask", () => {
 describe("Video2KnowledgeClient.getMarkdownTranscript", () => {
 	it("requests the markdown format with the exact query string", async () => {
 		const text = JSON.stringify({
-			task_id: "t-1",
+			task_id: "t 1",
 			title: "标题",
 			format: "markdown",
 			text: MARKDOWN_TEXT,
@@ -730,12 +843,33 @@ describe("Video2KnowledgeClient.getMarkdownTranscript", () => {
 			url: "http://127.0.0.1:8000/api/task/t%201/transcript?output_format=markdown",
 		});
 		expect(result).toEqual({
-			taskId: "t-1",
+			taskId: "t 1",
 			format: "markdown",
 			title: "标题",
 			text: MARKDOWN_TEXT,
 		});
 	});
+
+	it.each(["other-task", "T-1", " t-1 ", "t%2D1", null, 1])(
+		"rejects a transcript with a mismatched task_id of %p",
+		async (taskId) => {
+			const { transport } = createTransport(() => ({
+				status: 200,
+				text: JSON.stringify({
+					task_id: taskId,
+					title: "private title",
+					format: "markdown",
+					text: MARKDOWN_TEXT,
+				}),
+			}));
+			const client = new Video2KnowledgeClient({ transport });
+			const error = await captureError(
+				client.getMarkdownTranscript("t-1"),
+			);
+			expect(error.kind).toBe("protocol-error");
+			expect(error.message).not.toMatch(/other-task|t-1|t%2D1|private/i);
+		},
+	);
 
 	it("accepts an empty title", async () => {
 		const text = JSON.stringify({
@@ -812,23 +946,6 @@ describe("Video2KnowledgeClient.getMarkdownTranscript", () => {
 		},
 	);
 
-	it("truncates a long detail to 300 characters and redacts credentials", async () => {
-		const detail =
-			"sk-abcdef123456 api_key=supersecret cookie=session123 " +
-			"x".repeat(400);
-		const { transport } = createTransport(() => ({
-			status: 500,
-			text: JSON.stringify({ detail }),
-		}));
-		const client = new Video2KnowledgeClient({ transport });
-		const error = await captureError(client.getMarkdownTranscript("t-1"));
-		expect(error.message).not.toContain("sk-abcdef123456");
-		expect(error.message).not.toContain("supersecret");
-		expect(error.message).not.toContain("session123");
-		expect(error.message).toContain("sk-***");
-		expect(error.message.length).toBeLessThan(400);
-	});
-
 	it("does not echo the body when a 2xx response is not JSON", async () => {
 		const body = "not json at all secret-payload";
 		const { transport } = createTransport(() => ({
@@ -842,43 +959,25 @@ describe("Video2KnowledgeClient.getMarkdownTranscript", () => {
 	});
 
 	it.each([
-		[
-			"double-quoted JSON",
-			'{"api_key":"supersecret","token":"tokensecret","cookie":"sessionsecret"}',
-			["supersecret", "tokensecret", "sessionsecret"],
-		],
-		[
-			"single-quoted JSON-like",
-			"{'api_key':'squoteone','token':'squotetwo'}",
-			["squoteone", "squotetwo"],
-		],
-		[
-			"equals form",
-			"api_key=eqsecret token=eqtoken cookie=eqcookie",
-			["eqsecret", "eqtoken", "eqcookie"],
-		],
-		[
-			"authorization bearer",
-			"authorization: Bearer bearersecret",
-			["bearersecret"],
-		],
-	])(
-		"redacts %s sensitive values in the http detail",
-		async (_name, detail, forbidden) => {
-			const { transport } = createTransport(() => ({
-				status: 500,
-				text: JSON.stringify({ detail }),
-			}));
-			const client = new Video2KnowledgeClient({ transport });
-			const error = await captureError(
-				client.getMarkdownTranscript("t-1"),
-			);
-			expect(error.kind).toBe("http-error");
-			for (const value of forbidden as string[]) {
-				expect(error.message).not.toContain(value);
-			}
-		},
-	);
+		"C:\\private\\notes.md sk-abcdef123456 api_key=supersecret cookie=session123 " +
+			"x".repeat(400),
+		'{"api_key":"supersecret","token":"tokensecret","cookie":"sessionsecret"}',
+		"{'api_key':'squoteone','token':'squotetwo'}",
+		"api_key=eqsecret token=eqtoken cookie=eqcookie",
+		"authorization: Bearer bearersecret",
+	])("discards the entire HTTP detail (case %#)", async (detail) => {
+		const { transport } = createTransport(() => ({
+			status: 500,
+			text: JSON.stringify({ detail }),
+		}));
+		const client = new Video2KnowledgeClient({ transport });
+		const error = await captureError(client.getMarkdownTranscript("t-1"));
+		expect(error.kind).toBe("http-error");
+		expect(error.message).toBe(
+			"Video2Knowledge request failed with status 500.",
+		);
+		expect(JSON.stringify(error)).not.toContain(detail);
+	});
 
 	it.each(["   ", "\n\t\n", "  \n  \t "])(
 		"rejects a blank transcript text %p as protocol-error",

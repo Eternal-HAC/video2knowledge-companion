@@ -20,6 +20,9 @@ import {
 export const DEFAULT_VIDEO2KNOWLEDGE_BASE_URL = "http://127.0.0.1:8000";
 
 const VIDEO2KNOWLEDGE_SERVICE = "VideoToNo";
+const MAX_VERSION_LENGTH = 32;
+const SERVICE_VERSION =
+	/^v?\d+(?:\.\d+){0,3}(?:-v2k\.\d+|-(?:beta|rc)\.?\d+)?$/i;
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1"]);
 
@@ -31,21 +34,6 @@ const KNOWN_TASK_STATUSES: TranscriptionTaskStatus[] = [
 	"completed",
 	"failed",
 	"cancelled",
-];
-
-const MAX_ERROR_DETAIL_LENGTH = 300;
-
-const SENSITIVE_PATTERNS: Array<[RegExp, string]> = [
-	[/sk-[A-Za-z0-9_-]{4,}/g, "sk-***"],
-	[/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, "Bearer ***"],
-	[
-		/(["']?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|token|cookie|authorization|secret|password|passwd)["']?\s*[:=]\s*)(["'])([^"']*)\2/gi,
-		"$1$2***$2",
-	],
-	[
-		/(["']?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|token|cookie|authorization|secret|password|passwd)["']?\s*[:=]\s*)([^\s"'&,;]+)/gi,
-		"$1***",
-	],
 ];
 
 export interface Video2KnowledgeClientOptions {
@@ -71,12 +59,16 @@ export class Video2KnowledgeClient {
 			throw protocolError('expected health status "ok"');
 		}
 		const service = nonEmptyString(payload.service);
-		const version = nonEmptyString(payload.version);
+		const version = payload.version;
 		if (service !== VIDEO2KNOWLEDGE_SERVICE) {
 			throw protocolError('expected health service "VideoToNo"');
 		}
-		if (!version) {
-			throw protocolError("expected a non-empty version string");
+		if (
+			typeof version !== "string" ||
+			version.length > MAX_VERSION_LENGTH ||
+			!SERVICE_VERSION.test(version)
+		) {
+			throw protocolError("expected a valid service version");
 		}
 		return { status: "ok", service: VIDEO2KNOWLEDGE_SERVICE, version };
 	}
@@ -218,6 +210,10 @@ export class Video2KnowledgeClient {
 		if (!isRecord(payload)) {
 			throw protocolError("expected a JSON object response");
 		}
+		// Polling snapshots can omit the backend's private task ID.
+		if (payload.task_id !== undefined && payload.task_id !== id) {
+			throw protocolError('expected "task_id" to match the request');
+		}
 		const status = payload.status;
 		if (
 			typeof status !== "string" ||
@@ -273,9 +269,8 @@ export class Video2KnowledgeClient {
 		if (!isRecord(payload)) {
 			throw protocolError("expected a JSON object response");
 		}
-		const transcriptTaskId = nonEmptyString(payload.task_id);
-		if (!transcriptTaskId) {
-			throw protocolError('expected non-empty "task_id"');
+		if (payload.task_id !== id) {
+			throw protocolError('expected "task_id" to match the request');
 		}
 		if (payload.format !== "markdown") {
 			throw protocolError('expected "format" to be "markdown"');
@@ -288,7 +283,7 @@ export class Video2KnowledgeClient {
 			throw protocolError('expected a non-blank "text" string');
 		}
 		return {
-			taskId: transcriptTaskId,
+			taskId: id,
 			format: "markdown",
 			title: payload.title,
 			text,
@@ -321,20 +316,22 @@ export class Video2KnowledgeClient {
 		if (options.headers) request.headers = options.headers;
 		if (options.body !== undefined) request.body = options.body;
 
-		let response: TransportResponse;
+		let response: TransportResponse | null;
 		try {
-			response = await this.transport.request(request);
+			response = parseTransportResponse(
+				await this.transport.request(request),
+			);
 		} catch {
 			throw transportError();
 		}
-		if (!isTransportResponse(response)) {
+		if (!response) {
 			throw new Video2KnowledgeClientError(
 				"transport-error",
 				"Video2Knowledge transport returned an invalid response.",
 			);
 		}
 		if (response.status < 200 || response.status >= 300) {
-			throw httpError(response);
+			throw httpError(response.status);
 		}
 		return response;
 	}
@@ -440,7 +437,7 @@ function parseBaseUrl(raw: string): URL {
 	}
 }
 
-function normalizeBaseUrl(raw: string): string {
+export function normalizeBaseUrl(raw: string): string {
 	const parsed = parseBaseUrl(raw);
 	if (parsed.protocol !== "http:") throw invalidBaseUrlError();
 	if (parsed.username || parsed.password) throw invalidBaseUrlError();
@@ -485,13 +482,19 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function isTransportResponse(value: unknown): value is TransportResponse {
-	if (!isRecord(value)) return false;
-	return (
-		typeof value.status === "number" &&
-		Number.isFinite(value.status) &&
-		typeof value.text === "string"
-	);
+function parseTransportResponse(value: unknown): TransportResponse | null {
+	if (!isRecord(value)) return null;
+	const { status, text } = value;
+	if (
+		typeof status !== "number" ||
+		!Number.isInteger(status) ||
+		status < 100 ||
+		status > 599 ||
+		typeof text !== "string"
+	) {
+		return null;
+	}
+	return { status, text };
 }
 
 function parseJson(response: TransportResponse): unknown {
@@ -514,30 +517,12 @@ function protocolError(reason: string): Video2KnowledgeClientError {
 	);
 }
 
-function httpError(response: TransportResponse): Video2KnowledgeClientError {
-	const detail = extractErrorDetail(response.text);
-	const base =
-		"Video2Knowledge request failed with status " + response.status + ".";
-	const message = detail
-		? base +
-			" " +
-			truncate(redactSensitive(detail), MAX_ERROR_DETAIL_LENGTH)
-		: base;
-	return new Video2KnowledgeClientError("http-error", message, {
-		status: response.status,
-	});
-}
-
-function extractErrorDetail(text: string): string | null {
-	try {
-		const parsed = JSON.parse(text);
-		if (isRecord(parsed) && typeof parsed.detail === "string") {
-			return parsed.detail;
-		}
-	} catch {
-		// Non-JSON error bodies are intentionally not echoed into the error.
-	}
-	return null;
+function httpError(status: number): Video2KnowledgeClientError {
+	return new Video2KnowledgeClientError(
+		"http-error",
+		"Video2Knowledge request failed with status " + status + ".",
+		{ status },
+	);
 }
 
 function transportError(): Video2KnowledgeClientError {
@@ -545,16 +530,4 @@ function transportError(): Video2KnowledgeClientError {
 		"transport-error",
 		"Video2Knowledge transport request failed.",
 	);
-}
-
-function truncate(text: string, maxLength: number): string {
-	return text.length > maxLength ? text.slice(0, maxLength) : text;
-}
-
-function redactSensitive(text: string): string {
-	let result = text;
-	for (const [pattern, replacement] of SENSITIVE_PATTERNS) {
-		result = result.replace(pattern, replacement);
-	}
-	return result;
 }

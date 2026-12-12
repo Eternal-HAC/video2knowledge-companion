@@ -116,6 +116,120 @@ function clientWithError(
 }
 
 describe("TranscriptionRunner", () => {
+	const steps = [
+		"health",
+		"start",
+		"getTask:t-1",
+		"progress",
+		"transcript:t-1",
+	];
+	describe.each(["cancelled", "timeout"] as const)("local %s", (kind) => {
+		it.each(steps)("stops immediately after %s", async (step) => {
+			const { client, calls } = createClient([task("completed")]);
+			const runner = new TranscriptionRunner({
+				client,
+				now: () =>
+					kind === "timeout" && calls.includes(step) ? 100 : 0,
+			});
+			const error = await captureError(
+				runner.run(REQUEST, {
+					timeoutMs: 100,
+					isCancelled: () =>
+						kind === "cancelled" && calls.includes(step),
+					onProgress: () => calls.push("progress"),
+				}),
+			);
+			expect(error).toBeInstanceOf(TranscriptionRunError);
+			expect(error).toMatchObject({
+				kind,
+				taskId: step === "health" ? undefined : "t-1",
+			});
+			expect(calls).toEqual(steps.slice(0, steps.indexOf(step) + 1));
+		});
+	});
+
+	describe("pending calls", () => {
+		beforeEach(() => {
+			jest.useFakeTimers();
+		});
+		afterEach(() => {
+			jest.useRealTimers();
+		});
+
+		it.each([
+			"health",
+			"startTranscription",
+			"getTask",
+			"getMarkdownTranscript",
+			"wait",
+		] as const)(
+			"bounds a stuck %s and ignores a late rejection",
+			async (stage) => {
+				const { client, calls } = createClient([
+					task(stage === "wait" ? "pending" : "completed"),
+				]);
+				let rejectLate!: (error: Error) => void;
+				const pending = new Promise<never>((_, reject) => {
+					rejectLate = reject;
+				});
+				const wait = jest.fn(() => pending);
+				const stuck =
+					stage === "wait"
+						? wait
+						: jest.spyOn(client, stage).mockReturnValue(pending);
+				const runner = new TranscriptionRunner({
+					client,
+					wait,
+					now: () => NaN,
+				});
+				const settled = jest.fn();
+				void runner
+					.run(REQUEST, {
+						timeoutMs: 100,
+						onProgress: () => calls.push("progress"),
+					})
+					.then(settled, settled);
+				await jest.advanceTimersByTimeAsync(99);
+				expect(stuck).toHaveBeenCalledTimes(1);
+				expect(settled).not.toHaveBeenCalled();
+				const beforeTimeout = [...calls];
+				await jest.advanceTimersByTimeAsync(1);
+				expect(settled).toHaveBeenCalledWith(
+					expect.objectContaining({
+						kind: "timeout",
+						taskId:
+							stage === "health" || stage === "startTranscription"
+								? undefined
+								: "t-1",
+					}),
+				);
+				expect(jest.getTimerCount()).toBe(0);
+				rejectLate(new Error("too late"));
+				await jest.advanceTimersByTimeAsync(0);
+				expect(stuck).toHaveBeenCalledTimes(1);
+				expect(calls).toEqual(beforeTimeout);
+			},
+		);
+
+		it("clears the default poll delay on local stop", async () => {
+			const { client, calls } = createClient([task("pending")]);
+			const runner = new TranscriptionRunner({ client });
+			let stopped = false;
+			const rejected = jest.fn();
+			void runner
+				.run(REQUEST, { isCancelled: () => stopped })
+				.catch(rejected);
+			await jest.advanceTimersByTimeAsync(0);
+			stopped = true;
+			await jest.advanceTimersByTimeAsync(500);
+			expect(rejected).toHaveBeenCalledWith(
+				expect.objectContaining({ kind: "cancelled", taskId: "t-1" }),
+			);
+			expect(calls).toEqual(["health", "start", "getTask:t-1"]);
+			expect(jest.getTimerCount()).toBe(0);
+		});
+	});
+
 	it("does not call the client on construction", () => {
 		const { client, calls } = createClient([]);
 		new TranscriptionRunner({ client });

@@ -39,6 +39,29 @@ export function isValidBilibiliUrl(url: string | null | undefined): boolean {
 	return match !== null && BILIBILI_VIDEO_ID_PATTERN.test(match[1]);
 }
 
+// Forward only the parameters needed to select a video and a Bilibili part.
+export function parseLocalVideoUrl(
+	value: string,
+): { source: SupportedVideoSource; url: string } | null {
+	const source = classifySupportedVideoUrl(value);
+	if (!source) return null;
+	const url = new URL(value);
+	if (
+		url.username ||
+		url.password ||
+		!["http:", "https:"].includes(url.protocol)
+	)
+		return null;
+	const video = url.searchParams.get("v");
+	const part = getBilibiliPageFromUrl(value);
+	url.search = "";
+	url.hash = "";
+	if (source === "youtube" && url.pathname === "/watch" && video)
+		url.searchParams.set("v", video);
+	if (part !== null) url.searchParams.set("p", String(part));
+	return { source, url: url.toString() };
+}
+
 export function extractSupportedVideoUrlFromText(
 	text: string | null | undefined,
 ): string | null {

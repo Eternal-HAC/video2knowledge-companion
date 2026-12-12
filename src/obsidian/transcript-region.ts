@@ -133,6 +133,29 @@ export function replaceSummaryRegion(
 	replaceManagedRegion(editor, content, SUMMARY_REGION, onError);
 }
 
+export function getManagedRegionError(editor: Editor): string | null {
+	return regionError(
+		getTranscriptRegionState(editor),
+		getSummaryRegionState(editor),
+	);
+}
+
+function regionError(
+	transcriptState: RegionState,
+	summaryState: RegionState,
+): string | null {
+	if (transcriptState.type === "invalid") return transcriptState.reason;
+	if (summaryState.type === "invalid") return summaryState.reason;
+	if (
+		transcriptState.type === "valid" &&
+		summaryState.type === "valid" &&
+		regionsOverlap(transcriptState, summaryState)
+	) {
+		return "Transcript and summary regions overlap or are nested.";
+	}
+	return null;
+}
+
 function replaceManagedRegion(
 	editor: Editor,
 	content: string,
@@ -149,25 +172,15 @@ function replaceManagedRegion(
 
 	const transcriptState = getTranscriptRegionState(editor);
 	const summaryState = getSummaryRegionState(editor);
-	if (transcriptState.type === "invalid") {
-		onError?.(transcriptState.reason);
-		return;
-	}
-	if (summaryState.type === "invalid") {
-		onError?.(summaryState.reason);
-		return;
-	}
-	if (
-		transcriptState.type === "valid" &&
-		summaryState.type === "valid" &&
-		regionsOverlap(transcriptState, summaryState)
-	) {
-		onError?.("Transcript and summary regions overlap or are nested.");
+	const issue = regionError(transcriptState, summaryState);
+	if (issue) {
+		onError?.(issue);
 		return;
 	}
 
 	const state =
 		definition === TRANSCRIPT_REGION ? transcriptState : summaryState;
+	if (state.type === "invalid") return;
 	const trimmed = content.trim();
 
 	if (state.type === "missing") {

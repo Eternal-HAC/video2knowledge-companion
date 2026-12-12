@@ -188,7 +188,10 @@ import YTranscriptPlugin, {
 	YTranscriptSettingTab,
 } from "src/obsidian/plugin";
 import { InsertTranscriptCommand } from "src/obsidian/commands/insert-transcript";
+import { InsertAsrTranscriptCommand } from "src/obsidian/commands/insert-asr-transcript";
+import { InsertDeepSeekSummaryCommand } from "src/obsidian/commands/insert-deepseek-summary";
 import { PromptModal } from "src/obsidian/modals/prompt-modal";
+import { TranscriptView } from "src/obsidian/views/transcript-view";
 
 interface MockControl<T> {
 	value: unknown;
@@ -233,6 +236,9 @@ function makeWorkspace() {
 	return {
 		leaf,
 		workspace: {
+			leftSplit: {},
+			rightSplit: {},
+			getLeavesOfType: jest.fn((): WorkspaceLeaf[] => []),
 			getLeftLeaf: jest.fn(() => leaf),
 			getRightLeaf: jest.fn(() => leaf),
 			getLeaf: jest.fn(() => leaf),
@@ -262,7 +268,188 @@ beforeEach(() => {
 	jest.mocked(requestUrl).mockReset();
 });
 
+describe("restored transcript sidebars", () => {
+	const url = "https://youtu.be/dQw4w9WgXcQ";
+	const transcript = { title: "Sample", lines: [] };
+
+	async function setup() {
+		const { plugin, workspace, leaf } = makePlugin();
+		await plugin.onload();
+		jest.spyOn(plugin, "getTranscript").mockResolvedValue(transcript);
+		const panel = {
+			getRoot: jest.fn(() => workspace.rightSplit),
+			getViewState: jest.fn(() => ({
+				type: "transcript-view",
+				pinned: false,
+			})),
+			view: new TranscriptView(leaf, plugin),
+			setViewState: jest.fn(),
+			setEphemeralState: jest.fn(),
+		};
+		workspace.getLeavesOfType.mockReturnValue([
+			panel as unknown as WorkspaceLeaf,
+		]);
+		return { plugin, workspace, leaf, panel };
+	}
+
+	it.each(["left-sidebar", "right-sidebar"] as const)(
+		"fills the empty %s without creating or resetting a tab",
+		async (location) => {
+			const { plugin, workspace, panel } = await setup();
+			plugin.settings.openLocation = location;
+			if (location === "left-sidebar")
+				panel.getRoot.mockReturnValue(workspace.leftSplit);
+			await plugin.openView(url);
+			expect(workspace.getLeavesOfType).toHaveBeenCalledWith(
+				"transcript-view",
+			);
+			expect(workspace.revealLeaf).toHaveBeenCalledWith(panel);
+			expect(panel.setEphemeralState).toHaveBeenCalledWith({
+				url,
+				transcript,
+			});
+			expect(panel.setViewState).not.toHaveBeenCalled();
+			expect(workspace.getRightLeaf).not.toHaveBeenCalled();
+			expect(workspace.getLeftLeaf).not.toHaveBeenCalled();
+		},
+	);
+
+	it.each(["pinned", "other side", "populated", "tab", "split"] as const)(
+		"leaves the existing panel alone for %s",
+		async (reason) => {
+			const { plugin, workspace, panel, leaf } = await setup();
+			if (reason === "pinned")
+				panel.getViewState.mockReturnValue({
+					type: "transcript-view",
+					pinned: true,
+				});
+			if (reason === "other side")
+				panel.getRoot.mockReturnValue(workspace.leftSplit);
+			if (reason === "populated") panel.view.videoTitle = "Keep me";
+			if (reason === "tab" || reason === "split")
+				plugin.settings.openLocation = reason;
+			await plugin.openView(url);
+			expect(panel.setEphemeralState).not.toHaveBeenCalled();
+			expect(leaf.setEphemeralState).toHaveBeenCalledWith({
+				url,
+				transcript,
+			});
+			expect(workspace.revealLeaf).toHaveBeenCalledWith(leaf);
+		},
+	);
+
+	it("waits for a deferred sidebar and checks its content after reveal", async () => {
+		const { plugin, workspace, panel } = await setup();
+		const view = panel.view;
+		Object.assign(panel, { isDeferred: true, view: {} });
+		workspace.revealLeaf.mockImplementationOnce(() => {
+			Object.assign(panel, { isDeferred: false, view });
+		});
+		await plugin.openView(url);
+		expect(panel.setEphemeralState).toHaveBeenCalledWith({
+			url,
+			transcript,
+		});
+	});
+
+	it("does not replace a transcript that appeared during reveal", async () => {
+		const { plugin, workspace, panel, leaf } = await setup();
+		workspace.revealLeaf.mockImplementationOnce(() => {
+			panel.view.videoTitle = "Loaded elsewhere";
+		});
+		await plugin.openView(url);
+		expect(panel.setEphemeralState).not.toHaveBeenCalled();
+		expect(leaf.setEphemeralState).toHaveBeenCalledWith({
+			url,
+			transcript,
+		});
+	});
+
+	it("does not give concurrent requests the same empty panel", async () => {
+		const { plugin, panel, leaf } = await setup();
+		await Promise.all([plugin.openView(url), plugin.openView(url)]);
+		expect(panel.setEphemeralState).toHaveBeenCalledTimes(1);
+		expect(leaf.setEphemeralState).toHaveBeenCalledTimes(1);
+	});
+
+	it("releases an empty panel after a failed reveal", async () => {
+		const { plugin, panel, workspace } = await setup();
+		workspace.revealLeaf.mockRejectedValueOnce(new Error("Interrupted"));
+		await plugin.openView(url);
+		expect(panel.setEphemeralState).not.toHaveBeenCalled();
+		await plugin.openView(url);
+		expect(panel.setEphemeralState).toHaveBeenCalledWith({
+			url,
+			transcript,
+		});
+	});
+
+	it("does not fill a restored panel after unloading during reveal", async () => {
+		const { plugin, panel, workspace, leaf } = await setup();
+		workspace.revealLeaf.mockImplementationOnce(() => plugin.onunload());
+		await plugin.openView(url);
+		expect(panel.setEphemeralState).not.toHaveBeenCalled();
+		expect(leaf.setEphemeralState).not.toHaveBeenCalled();
+	});
+});
+
 describe("YTranscriptPlugin lifecycle", () => {
+	it("prevents duplicate local submissions across commands and releases the note on failure", async () => {
+		const { plugin } = makePlugin();
+		await plugin.onload();
+		const callback = (id: string) =>
+			plugin.commands.find((entry) => entry.id === id)!
+				.editorCallback as (
+				editor: unknown,
+				ctx: unknown,
+			) => Promise<void>;
+		const asr = callback("insert-youtube-transcript-local-asr");
+		const local = callback("insert-video-transcript-local");
+		const summary = callback("insert-youtube-deepseek-summary");
+		let finish!: () => void;
+		const submit = jest
+			.spyOn(InsertDeepSeekSummaryCommand.prototype, "execute")
+			.mockResolvedValue()
+			.mockImplementationOnce(
+				() =>
+					new Promise<void>((resolve) => {
+						finish = resolve;
+					}),
+			);
+		const transcribe = jest
+			.spyOn(InsertAsrTranscriptCommand.prototype, "execute")
+			.mockResolvedValue();
+		try {
+			const editor = {};
+			const ctx = { file: { path: "one.md" }, editor };
+			const first = summary(editor, ctx);
+			await Promise.all([
+				asr(editor, ctx),
+				local(editor, ctx),
+				summary(editor, ctx),
+			]);
+			expect(submit).toHaveBeenCalledTimes(1);
+			expect(transcribe).not.toHaveBeenCalled();
+			expect(notices()).toHaveLength(3);
+			expect(notices()[0]).toContain("already running");
+			await local(editor, { file: { path: "two.md" }, editor });
+			expect(transcribe).toHaveBeenCalledTimes(1);
+			const current = submit.mock.calls[0][2]!;
+			expect(current()).toBe(ctx.file);
+			ctx.editor = {};
+			expect(current()).toBeNull();
+			finish();
+			await first;
+			transcribe.mockRejectedValueOnce(new Error("test"));
+			await expect(asr(ctx.editor, ctx)).rejects.toThrow("test");
+			await local(ctx.editor, ctx);
+			expect(transcribe).toHaveBeenCalledTimes(3);
+		} finally {
+			finish?.();
+			submit.mockRestore();
+			transcribe.mockRestore();
+		}
+	});
 	it("keeps caption settings available on mobile without desktop surfaces", async () => {
 		const desktop = jest.replaceProperty(Platform, "isDesktopApp", false);
 		try {
@@ -471,6 +658,94 @@ describe("YTranscriptPlugin lifecycle", () => {
 });
 
 describe("YTranscriptSettingTab", () => {
+	it("guides setup without requests and keeps a useful failure inline", async () => {
+		const { app, plugin } = makePlugin();
+		await plugin.loadSettings();
+		const tab = new YTranscriptSettingTab(app, plugin);
+		tab.display();
+		expect(tab.containerEl.createEl).toHaveBeenCalledWith(
+			"p",
+			expect.objectContaining({
+				text: expect.stringContaining("Insert YouTube transcript"),
+			}),
+		);
+		expect(requestUrl).not.toHaveBeenCalled();
+		const test = settings().find((e) => e.name === "Test local service")!;
+		jest.mocked(requestUrl).mockRejectedValueOnce(new Error("secret"));
+		await test.button!.onClickHandler!();
+		expect(test.description).toContain("Start");
+		expect(test.description).not.toContain("secret");
+		await settings().find((e) => e.name === "Local ASR service URL")!.text!
+			.onChangeHandler!("http://127.0.0.1:8123");
+		expect(test.description).not.toContain("Cannot reach");
+	});
+
+	it("expires a stalled health check and ignores its late success", async () => {
+		jest.useFakeTimers();
+		try {
+			const { app, plugin } = makePlugin();
+			await plugin.loadSettings();
+			const tab = new YTranscriptSettingTab(app, plugin);
+			tab.display();
+			const test = settings().find(
+				(e) => e.name === "Test local service",
+			)!;
+			let resolve!: () => void;
+			jest.mocked(requestUrl).mockImplementationOnce(
+				() =>
+					new Promise((res) => {
+						resolve = () =>
+							res({
+								status: 200,
+								text: JSON.stringify({
+									status: "ok",
+									service: "VideoToNo",
+									version: "1.4.2",
+								}),
+							} as never);
+					}) as never,
+			);
+			const run = test.button!.onClickHandler!();
+			expect(test.description).toContain("Checking");
+			await jest.advanceTimersByTimeAsync(8000);
+			await run;
+			expect(test.description).toContain("timed out");
+			expect(test.button!.disabled).toEqual([true, false]);
+			resolve();
+			await jest.advanceTimersByTimeAsync(1);
+			expect(test.description).toContain("timed out");
+			expect(jest.getTimerCount()).toBe(0);
+		} finally {
+			jest.useRealTimers();
+		}
+	});
+
+	it.each(["edit", "hide", "unload"])(
+		"drops stale diagnostics on %s",
+		async (action) => {
+			const { plugin } = makePlugin();
+			await plugin.onload();
+			const tab = plugin.settingTabs[0] as YTranscriptSettingTab;
+			tab.display();
+			const test = settings().find(
+				(e) => e.name === "Test local service",
+			)!;
+			jest.mocked(requestUrl).mockResolvedValue({
+				status: 503,
+				text: "private",
+			} as never);
+			const run = test.button!.onClickHandler!();
+			if (action === "edit")
+				await settings().find(
+					(e) => e.name === "Local ASR service URL",
+				)!.text!.onChangeHandler!("http://localhost:8020");
+			else if (action === "hide") tab.hide();
+			else plugin.onunload();
+			await run;
+			expect(test.description).not.toContain("503");
+			expect(notices()).toEqual([]);
+		},
+	);
 	it("saves only committed positive integers and restores the last valid value", async () => {
 		const { app, plugin } = makePlugin();
 		await plugin.loadSettings();
@@ -542,6 +817,31 @@ describe("YTranscriptSettingTab", () => {
 			throw: false,
 		});
 		expect(notices()).toContain("Connected to Video2Knowledge 1.4.2.");
+		expect(
+			settings().find((s) => s.name === "Test local service")
+				?.description,
+		).toContain("1.4.2");
+	});
+
+	it("never saves invalid addresses or a credential pasted into the service field", async () => {
+		const { app, plugin } = makePlugin();
+		await plugin.loadSettings();
+		new YTranscriptSettingTab(app, plugin).display();
+		const address = settings().find(
+			(s) => s.name === "Local ASR service URL",
+		)!.text!;
+		const test = settings().find((s) => s.name === "Test local service")!;
+		await address.onChangeHandler!(
+			"http://name:fake-secret@127.0.0.1:8888",
+		);
+		expect(JSON.stringify(plugin.savedData)).not.toContain("fake-secret");
+		await test.button!.onClickHandler!();
+		expect(requestUrl).not.toHaveBeenCalled();
+		expect(test.description).toContain("invalid");
+		await address.onChangeHandler!("http://127.0.0.1:8010");
+		expect(plugin.settings.video2KnowledgeBaseUrl).toBe(
+			"http://127.0.0.1:8010",
+		);
 	});
 
 	it("normalizes edited values and saves each setting change", async () => {

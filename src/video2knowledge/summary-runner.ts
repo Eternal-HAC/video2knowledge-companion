@@ -1,3 +1,4 @@
+import { createRunGuard } from "./run-guard";
 import {
 	SummaryRunError,
 	type MarkdownSummary,
@@ -37,17 +38,12 @@ const TIMEOUT_MESSAGE = "The summary run exceeded its time budget.";
 
 export class SummaryRunner {
 	private readonly client: SummaryRunnerClient;
-	private readonly wait: (ms: number) => Promise<void>;
+	private readonly wait?: (ms: number) => Promise<void>;
 	private readonly now: () => number;
 
 	constructor(dependencies: SummaryRunnerDependencies) {
 		this.client = dependencies.client;
-		this.wait =
-			dependencies.wait ??
-			((ms: number) =>
-				new Promise<void>((resolve) => {
-					setTimeout(resolve, ms);
-				}));
+		this.wait = dependencies.wait;
 		this.now = dependencies.now ?? (() => Date.now());
 	}
 
@@ -61,42 +57,41 @@ export class SummaryRunner {
 		requirePositiveFinite(pollIntervalMs, "pollIntervalMs");
 		requirePositiveFinite(timeoutMs, "timeoutMs");
 
-		const startedAt = this.now();
-		let maxElapsed = 0;
-		const elapsed = (): number => {
-			const raw = this.now() - startedAt;
-			if (Number.isFinite(raw) && raw > maxElapsed) maxElapsed = raw;
-			return maxElapsed;
-		};
-
-		if (isCancelled(options)) throw cancelledError();
-		await this.client.health();
-		if (isCancelled(options)) throw cancelledError();
-
-		const { taskId } = await this.client.startSummary(request);
+		const guard = createRunGuard({
+			timeoutMs,
+			now: this.now,
+			wait: this.wait,
+			isCancelled: options.isCancelled,
+			cancelledError,
+			timeoutError,
+		});
+		await guard.watch(() => this.client.health());
+		const { taskId } = await guard.watch(() =>
+			this.client.startSummary(request),
+		);
 
 		while (true) {
-			if (isCancelled(options)) throw cancelledError(taskId);
-			if (elapsed() >= timeoutMs) throw timeoutError(taskId);
-
-			const task = await this.client.getTask(taskId);
+			const task = await guard.watch(
+				() => this.client.getTask(taskId),
+				taskId,
+			);
+			guard.check(taskId);
 			options.onProgress?.(task);
 
 			if (task.status === "completed") {
-				return await this.client.getMarkdownSummary(taskId);
+				const markdown = await guard.watch(
+					() => this.client.getMarkdownSummary(taskId),
+					taskId,
+				);
+				guard.check(taskId);
+				return markdown;
 			}
 			if (task.status === "failed") throw failedError(taskId);
 			if (task.status === "cancelled") throw cancelledError(taskId);
 
-			if (isCancelled(options)) throw cancelledError(taskId);
-			if (elapsed() >= timeoutMs) throw timeoutError(taskId);
-			await this.wait(pollIntervalMs);
+			await guard.pause(pollIntervalMs, taskId);
 		}
 	}
-}
-
-function isCancelled(options: SummaryRunnerOptions): boolean {
-	return options.isCancelled ? options.isCancelled() : false;
 }
 
 function requirePositiveFinite(value: number, field: string): void {

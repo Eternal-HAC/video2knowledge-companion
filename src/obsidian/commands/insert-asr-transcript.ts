@@ -11,14 +11,18 @@ import {
 	type TranscriptionTask,
 } from "src/video2knowledge/types";
 import {
-	classifySupportedVideoUrl,
+	parseLocalVideoUrl,
 	extractSupportedVideoUrlFromText,
 	getBilibiliPageFromUrl,
 } from "src/video2knowledge/video-url";
-import { extractYouTubeUrlFromText, isValidYouTubeUrl } from "src/youtube/url";
+import { extractYouTubeUrlFromText } from "src/youtube/url";
 
 import { getSelectedText } from "../editor-extensions";
 import { getSourceUrlFromFrontmatter } from "../frontmatter";
+import {
+	createLocalTaskClient,
+	UnconfirmedSubmissionError,
+} from "../local-task-client";
 import {
 	createLocalTaskProgress,
 	type LocalTaskProgress,
@@ -26,7 +30,10 @@ import {
 } from "../local-task-progress";
 import { BilibiliPagesModal } from "../modals/bilibili-pages-modal";
 import { PromptModal } from "../modals/prompt-modal";
-import { replaceTranscriptRegion } from "../transcript-region";
+import {
+	getManagedRegionError,
+	replaceTranscriptRegion,
+} from "../transcript-region";
 import { obsidianVideo2KnowledgeTransport } from "../video2knowledge-transport";
 
 export const DEFAULT_ASR_WHISPER_MODEL = "base";
@@ -102,15 +109,6 @@ interface TargetKey {
 	path: string;
 }
 
-function defaultCreateRunner(baseUrl: string): TranscriptionRunnerLike {
-	return new TranscriptionRunner({
-		client: new Video2KnowledgeClient({
-			transport: obsidianVideo2KnowledgeTransport,
-			baseUrl,
-		}),
-	});
-}
-
 async function defaultPreviewBilibiliPages(
 	baseUrl: string,
 	videoUrl: string,
@@ -122,6 +120,7 @@ async function defaultPreviewBilibiliPages(
 }
 
 function mapRunFailure(error: unknown): string {
+	if (error instanceof UnconfirmedSubmissionError) return error.message;
 	if (error instanceof Video2KnowledgeClientError) {
 		switch (error.kind) {
 			case "invalid-base-url":
@@ -159,7 +158,9 @@ function mapRunFailure(error: unknown): string {
 export class InsertAsrTranscriptCommand {
 	private readonly app: App;
 	private readonly settings: InsertAsrTranscriptSettings;
-	private readonly createRunner: (baseUrl: string) => TranscriptionRunnerLike;
+	private readonly createRunner?: (
+		baseUrl: string,
+	) => TranscriptionRunnerLike;
 	private readonly showNotice: (message: string, duration?: number) => void;
 	private readonly createProgress: LocalTaskProgressFactory;
 	private readonly isDesktopApp: () => boolean;
@@ -173,11 +174,12 @@ export class InsertAsrTranscriptCommand {
 		defaultPages: number[],
 	) => Promise<number[] | null>;
 	private readonly inFlight = new Map<string, number>();
+	private sequence = 0;
 
 	constructor(context: InsertAsrTranscriptContext) {
 		this.app = context.app;
 		this.settings = context.settings;
-		this.createRunner = context.createRunner ?? defaultCreateRunner;
+		this.createRunner = context.createRunner;
 		this.showNotice =
 			context.showNotice ??
 			((message, duration) => new Notice(message, duration));
@@ -217,16 +219,17 @@ export class InsertAsrTranscriptCommand {
 		let progress: LocalTaskProgress | null = null;
 
 		try {
-			const url = await this.getUrlWithConfirmation(editor, targetFile);
-			if (!url) return;
-
-			const source =
-				this.sourceMode === "youtube-only"
-					? isValidYouTubeUrl(url)
-						? "youtube"
-						: null
-					: classifySupportedVideoUrl(url);
-			if (!source) {
+			const confirmed = await this.getUrlWithConfirmation(
+				editor,
+				targetFile,
+			);
+			if (!confirmed) return;
+			const video = parseLocalVideoUrl(confirmed);
+			if (
+				!video ||
+				(this.sourceMode === "youtube-only" &&
+					video.source !== "youtube")
+			) {
 				this.showNotice(
 					this.sourceMode === "youtube-only"
 						? NOT_YOUTUBE_MESSAGE
@@ -235,6 +238,7 @@ export class InsertAsrTranscriptCommand {
 				return;
 			}
 
+			const { source, url } = video;
 			if (!this.isStillInFlight(target, requestId)) return;
 			if (this.isTargetStale(targetFile, target, getCurrentFile)) {
 				this.showNotice(TARGET_CHANGED_MESSAGE);
@@ -243,12 +247,15 @@ export class InsertAsrTranscriptCommand {
 
 			editorSnapshot = editor.getValue();
 			const snapshot = editorSnapshot;
+			const baseUrl = this.settings.video2KnowledgeBaseUrl;
+			const regionError = getManagedRegionError(editor);
+			if (regionError) {
+				this.showNotice(INSERT_FAILED_PREFIX + regionError);
+				return;
+			}
 			let bilibiliPages: number[] | undefined;
 			if (source === "bilibili") {
-				const preview = await this.previewBilibiliPages(
-					this.settings.video2KnowledgeBaseUrl,
-					url,
-				);
+				const preview = await this.previewBilibiliPages(baseUrl, url);
 				if (!this.isStillInFlight(target, requestId)) return;
 				if (
 					this.isTargetStale(targetFile, target, getCurrentFile) ||
@@ -280,16 +287,32 @@ export class InsertAsrTranscriptCommand {
 					}
 				}
 			}
-			const runner = this.createRunner(
-				this.settings.video2KnowledgeBaseUrl,
-			);
+			if (baseUrl !== this.settings.video2KnowledgeBaseUrl) {
+				this.showNotice(
+					"The service address changed. No task was submitted.",
+				);
+				return;
+			}
+			const customRunner = this.createRunner?.(baseUrl);
 			progress = this.createProgress("transcription");
 			const isCancelled = () =>
 				progress?.isCancelled() === true ||
+				baseUrl !== this.settings.video2KnowledgeBaseUrl ||
 				!this.isStillInFlight(target, requestId) ||
 				this.isTargetStale(targetFile, target, getCurrentFile) ||
 				editor.getValue() !== snapshot;
 
+			const runner =
+				customRunner ??
+				new TranscriptionRunner({
+					client: createLocalTaskClient(
+						baseUrl,
+						() =>
+							progress?.requestRetry?.() ??
+							Promise.resolve(false),
+						isCancelled,
+					),
+				});
 			const transcript = await runner.run(
 				this.buildRequest(url, bilibiliPages),
 				{
@@ -307,6 +330,13 @@ export class InsertAsrTranscriptCommand {
 				return;
 			}
 
+			if (
+				progress.isCancelled() ||
+				baseUrl !== this.settings.video2KnowledgeBaseUrl
+			) {
+				this.showNotice(CANCELLED_MESSAGE);
+				return;
+			}
 			const insertResult: { error: string | null } = { error: null };
 			replaceTranscriptRegion(editor, transcript.text, (reason) => {
 				insertResult.error = reason;
@@ -326,8 +356,14 @@ export class InsertAsrTranscriptCommand {
 				this.showNotice(TARGET_CHANGED_MESSAGE);
 				return;
 			}
+			if (progress?.isCancelled()) {
+				this.showNotice(CANCELLED_MESSAGE);
+				return;
+			}
 			this.showNotice(mapRunFailure(error));
 		} finally {
+			if (this.isStillInFlight(target, requestId))
+				this.inFlight.delete(target.path);
 			progress?.close();
 		}
 	}
@@ -419,7 +455,7 @@ export class InsertAsrTranscriptCommand {
 	}
 
 	private nextRequestId(target: TargetKey): number {
-		const id = (this.inFlight.get(target.path) ?? 0) + 1;
+		const id = ++this.sequence;
 		this.inFlight.set(target.path, id);
 		return id;
 	}

@@ -246,6 +246,50 @@ function buildCommand(
 }
 
 describe("InsertDeepSeekSummaryCommand", () => {
+	it("retains the Bilibili part but removes unrelated fields before preview and submission", async () => {
+		promptValue = BILIBILI_URL_P2 + "&token=synthetic#private";
+		const preview = jest
+			.fn()
+			.mockResolvedValue({ totalPages: 1, pages: [{ page: 1 }] });
+		const { runner, calls } = makeRunner();
+		const { command } = buildCommand({
+			runner,
+			previewBilibiliPages: preview,
+		});
+		await command.execute(makeEditor(), file());
+		expect(preview.mock.calls[0][1]).toBe(BILIBILI_URL_P2);
+		expect(calls[0].request.videoUrl).toBe(BILIBILI_URL_P2);
+	});
+	it("rejects a completed download if the user stopped waiting", async () => {
+		const pending = deferred();
+		const { runner, calls } = makeRunner([pending.promise]);
+		const { command, progress, notices } = buildCommand({ runner });
+		const editor = makeEditor("# Original");
+		const run = command.execute(editor, file());
+		await waitForCalls(calls, 1);
+		(progress.isCancelled as jest.Mock).mockReturnValue(true);
+		pending.resolve(SUMMARY);
+		await run;
+		expect(editor.getValue()).toBe("# Original");
+		expect(notices[0]).toContain("stopped local waiting");
+		expect(progress.close).toHaveBeenCalledTimes(1);
+	});
+
+	it("preflights nested managed regions before a paid request or part lookup", async () => {
+		const original =
+			"<!-- YTranscript:start -->\n<!-- YSummary:start -->\n<!-- YSummary:end -->\n<!-- YTranscript:end -->";
+		const editor = makeEditor(original);
+		const preview = jest.fn();
+		promptValue = BILIBILI_URL;
+		const { command, createRunner, notices } = buildCommand({
+			previewBilibiliPages: preview,
+		});
+		await command.execute(editor, file());
+		expect(preview).not.toHaveBeenCalled();
+		expect(createRunner).not.toHaveBeenCalled();
+		expect(notices[0]).toContain("nested");
+		expect(editor.getValue()).toBe(original);
+	});
 	it("reports progress and closes the progress surface", async () => {
 		const { runner, calls } = makeRunner();
 		const { command, createProgress, progress } = buildCommand({ runner });
@@ -613,7 +657,7 @@ describe("InsertDeepSeekSummaryCommand", () => {
 			new Video2KnowledgeClientError("http-error", "secret", {
 				status: 400,
 			}),
-			"DeepSeek is not configured",
+			"Check the video URL and DeepSeek configuration",
 		],
 		[new SummaryRunError("failed", "secret"), "summary task failed"],
 		[new SummaryRunError("timeout", "secret"), "timed out"],

@@ -1,5 +1,6 @@
 import {
 	App,
+	type ButtonComponent,
 	Editor,
 	Notice,
 	Platform,
@@ -15,9 +16,11 @@ import { fetchTranscript } from "src/youtube/fetch";
 import type { TranscriptConfig } from "src/youtube/types";
 
 import { isValidYouTubeUrl } from "src/youtube/url";
+import { normalizeBaseUrl } from "src/video2knowledge/client";
 import {
 	checkLocalServiceConnection,
 	formatLocalServiceConnectionResult,
+	type LocalServiceConnectionResult,
 } from "src/video2knowledge/connection-check";
 
 import {
@@ -41,6 +44,18 @@ import { TRANSCRIPT_TYPE_VIEW, TranscriptView } from "./views/transcript-view";
 
 type OpenLocation = "right-sidebar" | "left-sidebar" | "tab" | "split";
 
+const connectionAdvice: Record<LocalServiceConnectionResult["kind"], string> = {
+	connected:
+		"Ready for local tasks. This check does not test models or credentials.",
+	"invalid-url":
+		"Enter the HTTP address shown by the local app, without a path or credentials.",
+	unreachable:
+		"Start Video2Knowledge on this computer and check the port shown in the app.",
+	"http-error": "Check the local service status and port, then test again.",
+	incompatible:
+		"Verify that this port belongs to a compatible Video2Knowledge service.",
+};
+
 interface YTranscriptSettings extends InsertAsrTranscriptSettings {
 	timestampMod: number;
 	lang: string;
@@ -56,10 +71,22 @@ export const DEFAULT_SETTINGS: YTranscriptSettings = {
 	...DEFAULT_ASR_SETTINGS,
 };
 
+// Keep invalid drafts out of data.json and fail closed until the address is valid.
+function savedServiceAddress(value: string): string {
+	try {
+		normalizeBaseUrl(value);
+		return value.trim();
+	} catch {
+		return "";
+	}
+}
+
 export default class YTranscriptPlugin extends Plugin {
 	settings!: YTranscriptSettings;
 	private generation = 0;
+	private readonly openingLeaves = new WeakSet<WorkspaceLeaf>();
 	private pendingSave = Promise.resolve();
+	private settingsTab?: YTranscriptSettingTab;
 	private insertTranscriptCommand!: InsertTranscriptCommand;
 	private insertAsrTranscriptCommand!: InsertAsrTranscriptCommand;
 	private insertLocalTranscriptCommand!: InsertAsrTranscriptCommand;
@@ -83,8 +110,42 @@ export default class YTranscriptPlugin extends Plugin {
 
 	async onload() {
 		const generation = this.generation;
-		const currentFile = (ctx: { file: TFile | null }) =>
-			this.generation === generation ? ctx.file : null;
+		const currentFile = (
+			ctx: { file: TFile | null; editor?: Editor },
+			editor: Editor,
+		) =>
+			this.generation === generation &&
+			(!("editor" in ctx) || ctx.editor === editor)
+				? ctx.file
+				: null;
+		const busyNotes = new Set<string>();
+		const localAction =
+			(
+				command: () =>
+					| InsertAsrTranscriptCommand
+					| InsertDeepSeekSummaryCommand,
+			) =>
+			async (
+				editor: Editor,
+				ctx: { file: TFile | null; editor?: Editor },
+			) => {
+				if (generation !== this.generation) return;
+				const path = ctx.file?.path;
+				if (path && busyNotes.has(path)) {
+					new Notice(
+						"A local task is already running for this note. Finish it or stop waiting first.",
+					);
+					return;
+				}
+				if (path) busyNotes.add(path);
+				try {
+					await command().execute(editor, ctx.file, () =>
+						currentFile(ctx, editor),
+					);
+				} finally {
+					if (path) busyNotes.delete(path);
+				}
+			};
 		await this.loadSettings();
 		if (generation !== this.generation) return;
 		const createProgress = this.createTaskProgressFactory();
@@ -141,7 +202,7 @@ export default class YTranscriptPlugin extends Plugin {
 				await this.insertTranscriptCommand.execute(
 					editor,
 					ctx.file,
-					() => currentFile(ctx),
+					() => currentFile(ctx, editor),
 				);
 			},
 		});
@@ -149,40 +210,27 @@ export default class YTranscriptPlugin extends Plugin {
 		this.addCommand({
 			id: "insert-youtube-transcript-local-asr",
 			name: "Insert YouTube transcript using local ASR",
-			editorCallback: async (editor, ctx) => {
-				await this.insertAsrTranscriptCommand.execute(
-					editor,
-					ctx.file,
-					() => currentFile(ctx),
-				);
-			},
+			editorCallback: localAction(() => this.insertAsrTranscriptCommand),
 		});
 
 		this.addCommand({
 			id: "insert-video-transcript-local",
 			name: "Insert video transcript using local service",
-			editorCallback: async (editor, ctx) => {
-				await this.insertLocalTranscriptCommand.execute(
-					editor,
-					ctx.file,
-					() => currentFile(ctx),
-				);
-			},
+			editorCallback: localAction(
+				() => this.insertLocalTranscriptCommand,
+			),
 		});
 
 		this.addCommand({
 			id: "insert-youtube-deepseek-summary",
 			name: "Insert DeepSeek summary using local service",
-			editorCallback: async (editor, ctx) => {
-				await this.insertDeepSeekSummaryCommand.execute(
-					editor,
-					ctx.file,
-					() => currentFile(ctx),
-				);
-			},
+			editorCallback: localAction(
+				() => this.insertDeepSeekSummaryCommand,
+			),
 		});
 
-		this.addSettingTab(new YTranscriptSettingTab(this.app, this));
+		this.settingsTab = new YTranscriptSettingTab(this.app, this);
+		this.addSettingTab(this.settingsTab);
 	}
 
 	async getTranscript(
@@ -207,13 +255,28 @@ export default class YTranscriptPlugin extends Plugin {
 
 		const generation = this.generation;
 		const notice = new Notice("Fetching transcript…", 0);
+		let leaf: WorkspaceLeaf | undefined;
 		try {
 			const transcript = await this.getTranscript(url);
 			if (generation !== this.generation) return;
-			const leaf = this.getOpenLeaf();
+			const { workspace } = this.app;
+			leaf = this.findRestoredSidebar();
+			if (leaf) {
+				this.openingLeaves.add(leaf);
+				await workspace.revealLeaf(leaf);
+				if (generation !== this.generation) return;
+				// A restored view can acquire content while Obsidian loads it.
+				if (this.isEmptySidebar(leaf)) {
+					leaf.setEphemeralState({ url, transcript });
+					return;
+				}
+				this.openingLeaves.delete(leaf);
+			}
+			leaf = this.getOpenLeaf();
+			this.openingLeaves.add(leaf);
 			await leaf.setViewState({ type: TRANSCRIPT_TYPE_VIEW });
 			if (generation !== this.generation) return;
-			await this.app.workspace.revealLeaf(leaf);
+			await workspace.revealLeaf(leaf);
 			if (generation !== this.generation) return;
 			leaf.setEphemeralState({ url, transcript });
 		} catch (err) {
@@ -222,8 +285,40 @@ export default class YTranscriptPlugin extends Plugin {
 				err instanceof Error ? err.message : "Unknown error";
 			new Notice(`Failed to fetch transcript: ${message}`);
 		} finally {
+			if (leaf) this.openingLeaves.delete(leaf);
 			notice.hide();
 		}
+	}
+
+	private findRestoredSidebar(): WorkspaceLeaf | undefined {
+		const { openLocation } = this.settings;
+		if (openLocation === "tab" || openLocation === "split") return;
+		return this.app.workspace
+			.getLeavesOfType(TRANSCRIPT_TYPE_VIEW)
+			.find(
+				(leaf) =>
+					!this.openingLeaves.has(leaf) &&
+					this.isEmptySidebar(leaf, true),
+			);
+	}
+
+	private isEmptySidebar(
+		leaf: WorkspaceLeaf,
+		allowDeferred = false,
+	): boolean {
+		const { workspace } = this.app;
+		const { openLocation } = this.settings;
+		const root = leaf.getRoot();
+		const sameSide =
+			(openLocation === "left-sidebar" && root === workspace.leftSplit) ||
+			(openLocation === "right-sidebar" && root === workspace.rightSplit);
+		if (!sameSide) return false;
+		if (leaf.getViewState().pinned) return false;
+		if (leaf.view instanceof TranscriptView)
+			return leaf.view.videoTitle === undefined;
+		return (
+			allowDeferred && "isDeferred" in leaf && leaf.isDeferred === true
+		);
 	}
 
 	private getOpenLeaf(): WorkspaceLeaf {
@@ -244,6 +339,7 @@ export default class YTranscriptPlugin extends Plugin {
 	onunload() {
 		// Invalidate pending work and let Obsidian restore the user's layout.
 		this.generation++;
+		this.settingsTab?.hide();
 	}
 
 	async loadSettings() {
@@ -255,6 +351,9 @@ export default class YTranscriptPlugin extends Plugin {
 		this.settings.timestampMod =
 			parseTimestampInterval(this.settings.timestampMod) ??
 			DEFAULT_SETTINGS.timestampMod;
+		this.settings.video2KnowledgeBaseUrl = savedServiceAddress(
+			this.settings.video2KnowledgeBaseUrl,
+		);
 	}
 
 	saveSettings(): Promise<void> {
@@ -270,17 +369,27 @@ export default class YTranscriptPlugin extends Plugin {
 
 export class YTranscriptSettingTab extends PluginSettingTab {
 	plugin: YTranscriptPlugin;
+	private stopCheck?: () => void;
 
 	constructor(app: App, plugin: YTranscriptPlugin) {
 		super(app, plugin);
 		this.plugin = plugin;
 	}
 
+	hide(): void {
+		this.stopCheck?.();
+		this.stopCheck = undefined;
+	}
+
 	display(): void {
+		this.hide();
 		const { containerEl } = this;
 		containerEl.empty();
 		containerEl.createEl("h2", {
-			text: "Video2Knowledge Companion settings",
+			text: "YouTube captions",
+		});
+		containerEl.createEl("p", {
+			text: "Open a note, run Insert YouTube transcript from the command palette and confirm a public YouTube link. No local service is required.",
 		});
 
 		new Setting(containerEl)
@@ -350,6 +459,16 @@ export class YTranscriptSettingTab extends PluginSettingTab {
 
 		if (!Platform.isDesktopApp) return;
 
+		containerEl.createEl("h2", { text: "Local service (optional)" });
+		containerEl.createEl("p", {
+			text: "For Bilibili or speech recognition, start Video2Knowledge on this computer, enter its address below and test the connection. Then run Insert video transcript using local service.",
+		});
+		containerEl.createEl("p", {
+			text: "DeepSeek summaries send transcript text to DeepSeek and may incur charges. Configure the account in the local service only.",
+		});
+		const initial =
+			"Check the service identity and version without starting a task.";
+		let checkButton: ButtonComponent;
 		new Setting(containerEl)
 			.setName("Local ASR service URL")
 			.setDesc(
@@ -359,30 +478,61 @@ export class YTranscriptSettingTab extends PluginSettingTab {
 				text
 					.setValue(this.plugin.settings.video2KnowledgeBaseUrl)
 					.onChange(async (value) => {
-						this.plugin.settings.video2KnowledgeBaseUrl = value;
+						this.stopCheck?.();
+						this.stopCheck = undefined;
+						checkButton.setDisabled(false);
+						const address = savedServiceAddress(value);
+						check.setDesc(
+							address ? initial : connectionAdvice["invalid-url"],
+						);
+						this.plugin.settings.video2KnowledgeBaseUrl = address;
 						await this.plugin.saveSettings();
 					}),
 			);
 
-		new Setting(containerEl)
+		const check = new Setting(containerEl)
 			.setName("Test local service")
-			.setDesc(
-				"Check the loopback service identity and version without starting a transcription task.",
-			)
-			.addButton((button) =>
+			.setDesc(initial)
+			.addButton((button) => {
+				checkButton = button;
 				button.setButtonText("Test connection").onClick(async () => {
+					if (this.stopCheck) return;
+					const baseUrl = this.plugin.settings.video2KnowledgeBaseUrl;
 					button.setDisabled(true);
-					try {
-						const result = await checkLocalServiceConnection(
-							this.plugin.settings.video2KnowledgeBaseUrl,
+					check.setDesc("Checking local service…");
+					let stop!: () => void;
+					let timer!: ReturnType<typeof setTimeout>;
+					const deadline = new Promise<"timeout" | "cancelled">(
+						(resolve) => {
+							timer = setTimeout(() => resolve("timeout"), 8000);
+							stop = () => resolve("cancelled");
+						},
+					);
+					this.stopCheck = stop;
+					const result = await Promise.race([
+						checkLocalServiceConnection(
+							baseUrl,
 							obsidianVideo2KnowledgeTransport,
-						);
-						new Notice(formatLocalServiceConnectionResult(result));
-					} finally {
-						button.setDisabled(false);
-					}
-				}),
-			);
+						),
+						deadline,
+					]);
+					clearTimeout(timer);
+					if (this.stopCheck !== stop || result === "cancelled")
+						return;
+					this.stopCheck = undefined;
+					button.setDisabled(false);
+					const message =
+						result === "timeout"
+							? "Connection check timed out."
+							: formatLocalServiceConnectionResult(result);
+					const advice =
+						result === "timeout"
+							? "Check the service and port, then test again."
+							: connectionAdvice[result.kind];
+					check.setDesc(message + " " + advice);
+					new Notice(message);
+				});
+			});
 
 		new Setting(containerEl)
 			.setName("Local ASR model")

@@ -21,15 +21,29 @@ async function copyToClipboard(text: string, successMessage: string) {
 	new Notice(successMessage);
 }
 
+function iconButton(
+	parent: HTMLElement,
+	name: string,
+	icon: string,
+	label: string,
+	shortcut?: string,
+) {
+	const button = parent.createEl("button", {
+		cls: `yt-transcript__${name} clickable-icon`,
+		attr: {
+			type: "button",
+			"aria-label": label,
+			title: shortcut ? `${label} (${shortcut})` : label,
+		},
+	});
+	if (shortcut) button.setAttribute("aria-keyshortcuts", shortcut);
+	setIcon(button, icon);
+	return button;
+}
+
 export class TranscriptView extends ItemView {
 	plugin: YTranscriptPlugin;
-	dataContainerEl?: HTMLElement;
-	matchCountEl?: HTMLElement;
 	videoTitle?: string;
-	private currentUrl?: string;
-	private currentData?: TranscriptResponse;
-	private currentTimestampMod?: number;
-	private currentSearch = "";
 
 	constructor(leaf: WorkspaceLeaf, plugin: YTranscriptPlugin) {
 		super(leaf);
@@ -37,8 +51,13 @@ export class TranscriptView extends ItemView {
 	}
 
 	async onOpen() {
+		this.videoTitle = undefined;
 		this.contentEl.empty();
 		this.contentEl.createEl("h4", { text: "Transcript" });
+		this.contentEl.createEl("p", {
+			cls: "yt-transcript__empty",
+			text: "Run “Get YouTube transcript from url prompt” from the command palette. Paste the video URL and select Submit.",
+		});
 	}
 
 	async setEphemeralState(state: {
@@ -48,16 +67,12 @@ export class TranscriptView extends ItemView {
 		const { url, transcript } = state;
 		if (!url || !transcript) return;
 
-		const { timestampMod } = this.plugin.settings;
 		this.videoTitle = transcript.title;
-		this.currentUrl = url;
-		this.currentData = transcript;
-		this.currentTimestampMod = timestampMod;
-		this.currentSearch = "";
-
 		this.contentEl.empty();
-
-		const headerEl = this.contentEl.createEl("div", {
+		const readerEl = this.contentEl.createEl("div", {
+			cls: "yt-transcript__reader",
+		});
+		const headerEl = readerEl.createEl("div", {
 			cls: "yt-transcript__header",
 		});
 		headerEl.createEl("div", {
@@ -67,7 +82,7 @@ export class TranscriptView extends ItemView {
 		});
 
 		if (transcript.lines.length === 0) {
-			this.contentEl.createEl("div", {
+			readerEl.createEl("div", {
 				text: "No transcript found for this video.",
 				cls: "yt-transcript__empty",
 			});
@@ -77,21 +92,63 @@ export class TranscriptView extends ItemView {
 		const actionsEl = headerEl.createEl("div", {
 			cls: "yt-transcript__actions",
 		});
-		this.renderSearchInput(actionsEl);
-		this.renderIntervalInput(actionsEl);
-		this.renderCopyAllButton(actionsEl);
-
-		this.matchCountEl = headerEl.createEl("div", {
-			cls: "yt-transcript__match-count",
-		});
-
-		this.dataContainerEl = this.contentEl.createEl("div", {
+		const dataContainerEl = readerEl.createEl("div", {
 			cls: "yt-transcript__blocks",
 		});
-		this.renderTranscriptionBlocks();
+		const navigation = this.renderNavigation(headerEl, dataContainerEl);
+		let blocks = getTranscriptBlocks(
+			transcript.lines,
+			this.plugin.settings.timestampMod,
+		);
+		let visibleBlocks = blocks;
+		let search = "";
+		const refresh = () => {
+			const needle = search.toLowerCase();
+			visibleBlocks = needle
+				? blocks.filter((block) =>
+						block.quote.toLowerCase().includes(needle),
+					)
+				: blocks;
+			this.renderTranscriptionBlocks(
+				dataContainerEl,
+				url,
+				visibleBlocks,
+				search,
+			);
+			navigation.reset(search, visibleBlocks.length);
+		};
+
+		const setSearch = (value: string) => {
+			if (value === search) return;
+			search = value;
+			refresh();
+		};
+		const input = this.renderSearchInput(
+			actionsEl,
+			setSearch,
+			navigation.move,
+		);
+		navigation.clear.addEventListener("click", () => {
+			input.value = "";
+			setSearch("");
+			input.focus();
+		});
+		this.renderIntervalInput(actionsEl, (value) => {
+			blocks = getTranscriptBlocks(transcript.lines, value);
+			refresh();
+		});
+		const copy = iconButton(actionsEl, "copy-all", "copy", "Copy all");
+		copy.addEventListener("click", () =>
+			this.copyBlocks(url, visibleBlocks, search),
+		);
+		refresh();
 	}
 
-	private renderSearchInput(parentEl: HTMLElement) {
+	private renderSearchInput(
+		parentEl: HTMLElement,
+		onSearch: (value: string) => void,
+		move: (step: number) => boolean,
+	) {
 		const wrapperEl = parentEl.createEl("div", {
 			cls: "yt-transcript__search",
 		});
@@ -101,16 +158,117 @@ export class TranscriptView extends ItemView {
 		setIcon(iconEl, "search");
 		const searchInputEl = wrapperEl.createEl("input", {
 			cls: "yt-transcript__search-input",
+			attr: {
+				"aria-label": "Search transcript",
+				title: "Enter for next match, Shift+Enter for previous match",
+				autocomplete: "off",
+			},
 		});
 		searchInputEl.type = "text";
 		searchInputEl.placeholder = "Search transcript";
-		searchInputEl.addEventListener("input", () => {
-			this.currentSearch = searchInputEl.value;
-			this.renderTranscriptionBlocks();
+		let composing = false;
+		searchInputEl.addEventListener("compositionstart", () => {
+			composing = true;
 		});
+		searchInputEl.addEventListener("compositionend", () => {
+			composing = false;
+			onSearch(searchInputEl.value);
+		});
+		searchInputEl.addEventListener("input", (event) => {
+			if (composing || ("isComposing" in event && event.isComposing))
+				return;
+			onSearch(searchInputEl.value);
+		});
+		searchInputEl.addEventListener("keydown", (event) => {
+			if (
+				event.key !== "Enter" ||
+				event.defaultPrevented ||
+				event.ctrlKey ||
+				event.metaKey ||
+				event.altKey ||
+				composing ||
+				event.isComposing ||
+				event.keyCode === 229
+			)
+				return;
+			if (move(event.shiftKey ? -1 : 1)) {
+				event.preventDefault();
+				event.stopPropagation();
+			}
+		});
+		return searchInputEl;
 	}
 
-	private renderIntervalInput(parentEl: HTMLElement) {
+	private renderNavigation(header: HTMLElement, blocks: HTMLElement) {
+		const navigation = header.createEl("div", {
+			cls: "yt-transcript__navigation",
+		});
+		const status = navigation.createEl("span", {
+			cls: "yt-transcript__match-count",
+			attr: {
+				role: "status",
+				"aria-live": "polite",
+				"aria-atomic": "true",
+			},
+		});
+		const previous = iconButton(
+			navigation,
+			"previous-match",
+			"chevron-up",
+			"Previous match",
+			"Shift+Enter",
+		);
+		const next = iconButton(
+			navigation,
+			"next-match",
+			"chevron-down",
+			"Next match",
+			"Enter",
+		);
+		const clear = iconButton(
+			navigation,
+			"clear-search",
+			"x",
+			"Clear search",
+		);
+		let current = 0;
+		let count = 0;
+
+		const markCurrent = () => {
+			blocks.children[current].setAttribute("aria-current", "true");
+			status.textContent = `Match ${current + 1} of ${count}`;
+		};
+		const move = (step: number) => {
+			if (!count) return false;
+			blocks.children[current].removeAttribute("aria-current");
+			current = (current + step + count) % count;
+			markCurrent();
+			blocks.children[current].scrollIntoView({
+				block: "nearest",
+				inline: "nearest",
+			});
+			return true;
+		};
+		previous.addEventListener("click", () => move(-1));
+		next.addEventListener("click", () => move(1));
+
+		const reset = (search: string, total: number) => {
+			current = 0;
+			count = search ? total : 0;
+			blocks.scrollTop = 0;
+			navigation.hidden = !search;
+			previous.disabled = !count;
+			next.disabled = !count;
+			if (count) markCurrent();
+			else status.textContent = search ? "No matches" : "";
+		};
+		return { move, reset, clear };
+	}
+
+	private renderIntervalInput(
+		parentEl: HTMLElement,
+		onChange: (value: number) => void,
+	) {
 		const wrapperEl = parentEl.createEl("label", {
 			cls: "yt-transcript__interval",
 			attr: { title: "Lines grouped per timestamp" },
@@ -125,63 +283,19 @@ export class TranscriptView extends ItemView {
 		input.type = "number";
 		input.min = "1";
 		input.step = "1";
-		input.value = String(this.currentTimestampMod ?? 5);
+		let interval = this.plugin.settings.timestampMod;
+		input.value = String(interval);
 		input.addEventListener("change", async () => {
 			const parsed = parseTimestampInterval(input.value);
 			if (parsed === null) {
-				input.value = String(this.currentTimestampMod ?? 5);
+				input.value = String(interval);
 				return;
 			}
-			this.currentTimestampMod = parsed;
+			interval = parsed;
 			this.plugin.settings.timestampMod = parsed;
-			this.renderTranscriptionBlocks();
+			onChange(parsed);
 			await this.plugin.saveSettings();
 		});
-	}
-
-	private renderCopyAllButton(parentEl: HTMLElement) {
-		const btn = parentEl.createEl("button", {
-			cls: "yt-transcript__copy-all clickable-icon",
-			attr: { "aria-label": "Copy all", title: "Copy all" },
-		});
-		setIcon(btn, "copy");
-		btn.addEventListener("click", () => this.copyAll());
-	}
-
-	private updateMatchCount(searchValue: string, count: number) {
-		if (!this.matchCountEl) return;
-		if (searchValue === "") {
-			this.matchCountEl.setText("");
-			this.matchCountEl.hide();
-			return;
-		}
-		this.matchCountEl.show();
-		this.matchCountEl.setText(
-			count === 0
-				? "No matches"
-				: count === 1
-					? "1 match"
-					: `${count} matches`,
-		);
-	}
-
-	private getFilteredBlocks(): TranscriptBlock[] {
-		if (!this.currentData || this.currentTimestampMod === undefined)
-			return [];
-		const search = this.currentSearch.toLowerCase();
-		return getTranscriptBlocks(
-			this.currentData.lines,
-			this.currentTimestampMod,
-		).filter((block) => block.quote.toLowerCase().includes(search));
-	}
-
-	private copyAll() {
-		if (!this.currentUrl) return;
-		return this.copyBlocks(
-			this.currentUrl,
-			this.getFilteredBlocks(),
-			this.currentSearch,
-		);
 	}
 
 	private copyBlocks(url: string, blocks: TranscriptBlock[], search: string) {
@@ -201,21 +315,17 @@ export class TranscriptView extends ItemView {
 		);
 	}
 
-	private renderTranscriptionBlocks() {
-		const dataContainerEl = this.dataContainerEl;
-		const url = this.currentUrl;
-		if (!dataContainerEl || !url) return;
-
+	private renderTranscriptionBlocks(
+		dataContainerEl: HTMLElement,
+		url: string,
+		filteredBlocks: TranscriptBlock[],
+		searchValue: string,
+	) {
 		dataContainerEl.empty();
-
-		const searchValue = this.currentSearch;
-		const filteredBlocks = this.getFilteredBlocks();
-
-		this.updateMatchCount(searchValue, filteredBlocks.length);
 
 		if (searchValue !== "" && filteredBlocks.length === 0) {
 			dataContainerEl.createEl("div", {
-				text: "No matches.",
+				text: "Try a different search.",
 				cls: "yt-transcript__empty",
 			});
 			return;
@@ -226,12 +336,12 @@ export class TranscriptView extends ItemView {
 
 		filteredBlocks.forEach((block) => {
 			const { quote, quoteTimeOffset } = block;
-			const blockContainerEl = createEl("div", {
+			const blockContainerEl = dataContainerEl.createEl("div", {
 				cls: "yt-transcript__transcript-block",
 			});
 			blockContainerEl.draggable = true;
 
-			const linkEl = createEl("a", {
+			const linkEl = blockContainerEl.createEl("a", {
 				text: formatTimestamp(quoteTimeOffset),
 				cls: "external-link",
 				attr: {
@@ -239,7 +349,7 @@ export class TranscriptView extends ItemView {
 				},
 			});
 
-			const span = dataContainerEl.createEl("span", {
+			const span = blockContainerEl.createEl("span", {
 				text: quote,
 				title: "Click to copy",
 			});
@@ -250,15 +360,12 @@ export class TranscriptView extends ItemView {
 
 			if (searchValue !== "") highlightText(span, searchValue);
 
-			blockContainerEl.appendChild(linkEl);
-			blockContainerEl.appendChild(span);
-
 			blockContainerEl.addEventListener(
 				"dragstart",
 				(event: DragEvent) => {
 					event.dataTransfer?.setData(
 						"text/html",
-						blockContainerEl.innerHTML,
+						linkEl.outerHTML + span.outerHTML,
 					);
 				},
 			);
@@ -273,8 +380,6 @@ export class TranscriptView extends ItemView {
 					menu.showAtPosition({ x: event.clientX, y: event.clientY });
 				},
 			);
-
-			dataContainerEl.appendChild(blockContainerEl);
 		});
 	}
 
