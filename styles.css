@@ -182,3 +182,8 @@ input.yt-transcript__prompt-input[type="text"] {
 .video2knowledge-task-progress__cancel {
 	margin-inline-start: var(--size-4-2);
 }
+
+.v2k-target-note {
+	overflow-wrap: anywhere;
+	font-weight: var(--font-semibold);
+}

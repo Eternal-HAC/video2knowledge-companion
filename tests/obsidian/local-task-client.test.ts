@@ -30,6 +30,7 @@ function fixture(
 	confirm = async () => true,
 ) {
 	const retry = jest.fn(confirm);
+	const onSubmitting = jest.fn();
 	let cancelled = false;
 	const calls: TransportRequest[] = [];
 	const client = createLocalTaskClient(
@@ -38,6 +39,8 @@ function fixture(
 		() => cancelled,
 		{
 			async request(input) {
+				if (input.method === "POST")
+					expect(onSubmitting).toHaveBeenCalledTimes(1);
 				calls.push(input);
 				const step = steps.shift();
 				if (step instanceof Error) throw step;
@@ -45,8 +48,10 @@ function fixture(
 				return step;
 			},
 		},
+		onSubmitting,
 	);
 	return {
+		onSubmitting,
 		client,
 		calls,
 		retry,
@@ -156,4 +161,11 @@ describe("local task recovery", () => {
 		});
 		expect(calls).toHaveLength(1);
 	});
+});
+
+it("does not signal submission during health checks, even if health fails", async () => {
+	const { client, onSubmitting } = fixture([health, unavailable]);
+	await client.health();
+	await expect(client.health()).rejects.toBeInstanceOf(Error);
+	expect(onSubmitting).not.toHaveBeenCalled();
 });

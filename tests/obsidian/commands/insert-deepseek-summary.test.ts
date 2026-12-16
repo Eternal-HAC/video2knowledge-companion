@@ -485,7 +485,9 @@ describe("InsertDeepSeekSummaryCommand", () => {
 		});
 		await command.execute(editor, file());
 		expect(calls).toHaveLength(0);
-		expect(notices[0]).toContain("target note changed");
+		expect(notices).toEqual([
+			"The target note changed. No task was submitted. Review the note and try again.",
+		]);
 		expect(editor.getValue()).toBe("# Note changed");
 	});
 
@@ -512,7 +514,9 @@ describe("InsertDeepSeekSummaryCommand", () => {
 		});
 		await command.execute(editor, file());
 		expect(calls).toHaveLength(0);
-		expect(notices[0]).toContain("target note changed");
+		expect(notices).toEqual([
+			"The target note changed. No task was submitted. Review the note and try again.",
+		]);
 		expect(editor.getValue()).toBe("# Note changed");
 	});
 
@@ -734,4 +738,33 @@ describe("YTranscriptPlugin DeepSeek summary wiring", () => {
 			expect.any(Function),
 		);
 	});
+});
+
+it("blocks submission when editing the note during URL confirmation", async () => {
+	const editor = makeEditor("Original");
+	const { command, createRunner, notices } = buildCommand({});
+	const pending = command.execute(editor, file());
+	editor.replaceRange("Edited ", { line: 0, ch: 0 }, { line: 0, ch: 0 });
+	await pending;
+	expect(createRunner).not.toHaveBeenCalled();
+	expect(notices).toEqual([
+		"The target note changed. No task was submitted. Review the note and try again.",
+	]);
+	expect(editor.getValue()).toBe("Edited Original");
+});
+
+it("reports no submission if preview fails after an edit", async () => {
+	promptValue = BILIBILI_URL;
+	const editor = makeEditor("Note");
+	const { command, createRunner, notices } = buildCommand({
+		previewBilibiliPages: async () => {
+			editor.replaceRange("x", { line: 0, ch: 0 });
+			throw new Error("private");
+		},
+	});
+	await command.execute(editor, file());
+	expect(createRunner).not.toHaveBeenCalled();
+	expect(notices).toEqual([
+		"The target note changed. No task was submitted. Review the note and try again.",
+	]);
 });

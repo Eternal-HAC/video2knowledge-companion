@@ -2,6 +2,17 @@
 
 ## 当前阶段
 
+### 2026-12-16
+
+#### 0.9.0 本地候选版
+
+- 三个写入流程共用原有 URL 确认框，显示目标路径、新增或替换范围、操作按钮和取消入口。摘要附带 DeepSeek 数据与费用提示。
+- 自动化验证通过。22 套 637 项测试，包含 4 项命令回归和 6 项弹窗测试。lint、格式、类型检查、构建和发布元数据检查通过。ZIP 解包后三个文件逐一通过 SHA-256 比对。
+- 0.9.0 ZIP 实包测试通过。加载解压后的 main.js，模拟 Obsidian 并连接本机 HTTP 测试服务。11 个场景覆盖取消、正文变化、目标切换、首次写入和替换。转录与摘要各提交两次，交叉替换未改变另一区域，正文与 Frontmatter 保留。另测失败重读和停止等待，迟到响应未写入。证据保存在本地 .runtime/e2e-090-20261216-102338 的 preview-final/reports.json 与 smoke/smoke-result.json。
+- Windows Obsidian 1.15.0 隔离库实机验收通过。长路径换行、摘要费用、取消、空地址、中文输入法选词与组合回车正常。确认时编辑或移走原笔记均未提交。模拟服务转录和摘要各两次，替换仅修改目标区域。另一次转录等待期间切换笔记，32 秒后服务返回，两篇笔记均无迟到结果。原笔记哈希未变，切换笔记离开后仅 CRLF 变为 LF，首次写入时混合换行也统一为 LF。证据见本地 .runtime/e2e-090-20261216-102338/desktop-1234。未请求真实 YouTube 或 DeepSeek。
+- 0.9.0 RC1 已修正提交前提示。640 项测试、lint、格式、构建及发布校验通过。修正后 ZIP 在模拟 Obsidian 与本机 HTTP 服务上通过 11 个操作场景和 4 个提交阶段检查。未重新执行整套桌面验收。生产依赖零告警，开发依赖 semver 一项中危 GHSA-rfgr-cjwv-66j6，未触发高危门槛。候选包、哈希、说明和日志保存在 .runtime/release-090-20261216-rc1。本地 0.9.0 标签指向上游 YTranscript 4e9fd65，禁止将该标签作为本项目版本推送。尚未发布。
+- [公开发行版](https://github.com/Eternal-HAC/video2knowledge-companion/releases/tag/0.8.0)仍为 0.8.0。按仓库和插件 ID 查询[社区目录](https://github.com/obsidianmd/obsidian-releases/blob/master/community-plugins.json)未命中。[上游授权请求](https://github.com/lstrzepek/obsidian-yt-transcript/issues/93)仍开放，评论数为零。本轮未重新提交申请，未核实面板账号绑定状态。
+
 ### 2026-12-13
 
 #### 0.8.0 发布

@@ -13,7 +13,10 @@ import { getSelectedText } from "../editor-extensions";
 import { getYouTubeUrlFromFrontmatter } from "../frontmatter";
 import { obsidianHttp } from "../http";
 import { PromptModal } from "../modals/prompt-modal";
-import { replaceTranscriptRegion } from "../transcript-region";
+import {
+	previewManagedWrite,
+	replaceTranscriptRegion,
+} from "../transcript-region";
 
 export interface InsertTranscriptOptions {
 	template?: FormatTemplate;
@@ -68,9 +71,16 @@ export class InsertTranscriptCommand {
 		const requestId = this.nextRequestId(target);
 
 		try {
+			const editorSnapshot = editor.getValue();
+			const preview = previewManagedWrite(editor, "transcript");
+			if (preview.error) {
+				this.showNotice("Insert transcript failed: " + preview.error);
+				return;
+			}
 			const url = await this.getYouTubeUrlWithConfirmation(
 				editor,
 				targetFile,
+				preview.replace,
 			);
 
 			if (!url) return;
@@ -83,14 +93,14 @@ export class InsertTranscriptCommand {
 			if (!this.isStillInFlight(target, requestId)) return;
 			if (
 				getCurrentFile() !== targetFile ||
-				targetFile.path !== target.path
+				targetFile.path !== target.path ||
+				editor.getValue() !== editorSnapshot
 			) {
 				this.showNotice(
 					"Insert transcript aborted: target note changed.",
 				);
 				return;
 			}
-			const editorSnapshot = editor.getValue();
 			const transcript = await fetchTranscript(
 				url,
 				obsidianHttp,
@@ -144,7 +154,8 @@ export class InsertTranscriptCommand {
 
 	private async getYouTubeUrlWithConfirmation(
 		editor: Editor,
-		targetFile: TFile | null,
+		targetFile: TFile,
+		replace: boolean,
 	): Promise<string | null> {
 		const detectedUrl = await this.detectUrl(editor, targetFile);
 
@@ -152,6 +163,8 @@ export class InsertTranscriptCommand {
 			const prompt = new PromptModal(
 				this.context.app,
 				detectedUrl || undefined,
+				"YouTube URL",
+				{ path: targetFile.path, action: "captions", replace },
 			);
 			const userUrl = await new Promise<string>((resolve, reject) => {
 				prompt.openAndGetValue(resolve, reject);

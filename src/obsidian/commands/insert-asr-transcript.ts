@@ -25,13 +25,14 @@ import {
 } from "../local-task-client";
 import {
 	createLocalTaskProgress,
+	NOTE_CHANGED_BEFORE_SUBMISSION,
 	type LocalTaskProgress,
 	type LocalTaskProgressFactory,
 } from "../local-task-progress";
 import { BilibiliPagesModal } from "../modals/bilibili-pages-modal";
 import { PromptModal } from "../modals/prompt-modal";
 import {
-	getManagedRegionError,
+	previewManagedWrite,
 	replaceTranscriptRegion,
 } from "../transcript-region";
 import { obsidianVideo2KnowledgeTransport } from "../video2knowledge-transport";
@@ -217,11 +218,19 @@ export class InsertAsrTranscriptCommand {
 		const requestId = this.nextRequestId(target);
 		let editorSnapshot: string | null = null;
 		let progress: LocalTaskProgress | null = null;
+		let submissionAttempted = false;
 
 		try {
+			editorSnapshot = editor.getValue();
+			const preview = previewManagedWrite(editor, "transcript");
+			if (preview.error) {
+				this.showNotice(INSERT_FAILED_PREFIX + preview.error);
+				return;
+			}
 			const confirmed = await this.getUrlWithConfirmation(
 				editor,
 				targetFile,
+				preview.replace,
 			);
 			if (!confirmed) return;
 			const video = parseLocalVideoUrl(confirmed);
@@ -240,19 +249,16 @@ export class InsertAsrTranscriptCommand {
 
 			const { source, url } = video;
 			if (!this.isStillInFlight(target, requestId)) return;
-			if (this.isTargetStale(targetFile, target, getCurrentFile)) {
-				this.showNotice(TARGET_CHANGED_MESSAGE);
+			if (
+				this.isTargetStale(targetFile, target, getCurrentFile) ||
+				editor.getValue() !== editorSnapshot
+			) {
+				this.showNotice(NOTE_CHANGED_BEFORE_SUBMISSION);
 				return;
 			}
 
-			editorSnapshot = editor.getValue();
 			const snapshot = editorSnapshot;
 			const baseUrl = this.settings.video2KnowledgeBaseUrl;
-			const regionError = getManagedRegionError(editor);
-			if (regionError) {
-				this.showNotice(INSERT_FAILED_PREFIX + regionError);
-				return;
-			}
 			let bilibiliPages: number[] | undefined;
 			if (source === "bilibili") {
 				const preview = await this.previewBilibiliPages(baseUrl, url);
@@ -261,7 +267,7 @@ export class InsertAsrTranscriptCommand {
 					this.isTargetStale(targetFile, target, getCurrentFile) ||
 					editor.getValue() !== snapshot
 				) {
-					this.showNotice(TARGET_CHANGED_MESSAGE);
+					this.showNotice(NOTE_CHANGED_BEFORE_SUBMISSION);
 					return;
 				}
 				if (preview.totalPages === 1) {
@@ -282,7 +288,7 @@ export class InsertAsrTranscriptCommand {
 						) ||
 						editor.getValue() !== snapshot
 					) {
-						this.showNotice(TARGET_CHANGED_MESSAGE);
+						this.showNotice(NOTE_CHANGED_BEFORE_SUBMISSION);
 						return;
 					}
 				}
@@ -302,6 +308,8 @@ export class InsertAsrTranscriptCommand {
 				this.isTargetStale(targetFile, target, getCurrentFile) ||
 				editor.getValue() !== snapshot;
 
+			// Injected runners own submission and cannot report the POST boundary.
+			submissionAttempted = !!customRunner;
 			const runner =
 				customRunner ??
 				new TranscriptionRunner({
@@ -311,6 +319,10 @@ export class InsertAsrTranscriptCommand {
 							progress?.requestRetry?.() ??
 							Promise.resolve(false),
 						isCancelled,
+						undefined,
+						() => {
+							submissionAttempted = true;
+						},
 					),
 				});
 			const transcript = await runner.run(
@@ -353,7 +365,11 @@ export class InsertAsrTranscriptCommand {
 				(editorSnapshot !== null &&
 					editor.getValue() !== editorSnapshot)
 			) {
-				this.showNotice(TARGET_CHANGED_MESSAGE);
+				this.showNotice(
+					submissionAttempted
+						? TARGET_CHANGED_MESSAGE
+						: NOTE_CHANGED_BEFORE_SUBMISSION,
+				);
 				return;
 			}
 			if (progress?.isCancelled()) {
@@ -370,7 +386,8 @@ export class InsertAsrTranscriptCommand {
 
 	private async getUrlWithConfirmation(
 		editor: Editor,
-		targetFile: TFile | null,
+		targetFile: TFile,
+		replace: boolean,
 	): Promise<string | null> {
 		const detectedUrl = await this.detectUrl(editor, targetFile);
 
@@ -379,6 +396,7 @@ export class InsertAsrTranscriptCommand {
 				this.app,
 				detectedUrl || undefined,
 				this.sourceMode === "supported" ? "Video URL" : "YouTube URL",
+				{ path: targetFile.path, action: "transcription", replace },
 			);
 			const userUrl = await new Promise<string>((resolve, reject) => {
 				prompt.openAndGetValue(resolve, reject);

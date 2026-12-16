@@ -33,6 +33,7 @@ export function createLocalTaskClient(
 	requestRetry: () => Promise<boolean>,
 	isCancelled: () => boolean,
 	transport: Video2KnowledgeTransport = obsidianVideo2KnowledgeTransport,
+	onSubmitting?: () => void,
 ): SummaryRunnerClient & TranscriptionRunnerClient {
 	const client = new Video2KnowledgeClient({ baseUrl, transport });
 	let offered = false;
@@ -46,9 +47,10 @@ export function createLocalTaskClient(
 			return operation();
 		}
 	}
-	async function submit<T>(request: Promise<T>): Promise<T> {
+	async function submit<T>(request: () => Promise<T>): Promise<T> {
+		onSubmitting?.();
 		try {
-			return await request;
+			return await request();
 		} catch (error) {
 			if (
 				isTransient(error) ||
@@ -62,9 +64,9 @@ export function createLocalTaskClient(
 	}
 	return {
 		health: () => client.health(),
-		startSummary: (request) => submit(client.startSummary(request)),
+		startSummary: (request) => submit(() => client.startSummary(request)),
 		startTranscription: (request) =>
-			submit(client.startTranscription(request)),
+			submit(() => client.startTranscription(request)),
 		getTask: (id) => read(() => client.getTask(id)),
 		getMarkdownTranscript: (id) =>
 			read(() => client.getMarkdownTranscript(id)),

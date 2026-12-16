@@ -4,7 +4,11 @@ Video2Knowledge Companion captures video transcripts in your notes. It can fetch
 
 The plugin preserves user-authored content by writing generated text only inside controlled transcript and summary regions.
 
-Install [Video2Knowledge Companion 0.8.0](https://github.com/Eternal-HAC/video2knowledge-companion/releases/tag/0.8.0) manually. This release requires Obsidian 0.16.0 or newer for tab and split view support.
+Install [Video2Knowledge Companion 0.9.0](https://github.com/Eternal-HAC/video2knowledge-companion/releases/tag/0.9.0) manually. This release requires Obsidian 0.16.0 or newer for tab and split view support.
+
+## What's new in 0.9.0
+
+Before you fetch captions, transcribe locally or generate a summary, check the note path and whether the command will add or replace a section. Generating a summary may send transcript text to DeepSeek and incur API charges. Cancel to leave the note untouched. If the note changes during confirmation, review your edits and run the command again.
 
 ## Features
 
@@ -19,9 +23,9 @@ Install [Video2Knowledge Companion 0.8.0](https://github.com/Eternal-HAC/video2k
 - Update controlled transcript and summary regions without replacing surrounding note content.
 - Use the companion Web Clipper template in `templates/` to create source-linked notes.
 
-## Getting started with 0.8.0
+## Getting started with 0.9.0
 
-If you use the local service, upgrade from 0.7.1 to prevent a download from writing to your note after you choose **Stop waiting**.
+Choose **Stop waiting** to prevent a pending download from changing your note. A task already submitted to the local service may continue running.
 
 1. Open a note and run **Insert YouTube transcript** from the command palette. Confirm the video link. Public YouTube captions work without the companion service.
 2. For Bilibili or speech recognition, start the desktop service and open the plugin settings. Choose **Test connection** to check its identity and version. The result stays on screen until you edit the address or leave the page. A check times out after eight seconds. It does not test a speech model or a DeepSeek account.

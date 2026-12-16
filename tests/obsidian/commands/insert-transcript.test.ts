@@ -592,3 +592,26 @@ describe("InsertTranscriptCommand concurrency and stability", () => {
 		expect(editor.getValue()).not.toContain("<!-- YTranscript:start -->");
 	});
 });
+
+it("blocks submission when editing the note during URL confirmation", async () => {
+	const editor = makeEditor("Original");
+	fetchCalls.length = 0;
+	promptValue = "https://youtu.be/dQw4w9WgXcQ";
+	const command = new InsertTranscriptCommand({ app: makeApp() });
+	const pending = command.execute(editor, makeTargetFile("target.md"));
+	editor.replaceRange("Edited ", { line: 0, ch: 0 }, { line: 0, ch: 0 });
+	await pending;
+	expect(fetchCalls).toHaveLength(0);
+	expect(editor.getValue()).toBe("Edited Original");
+});
+
+it("rejects broken summary markers before fetching captions", async () => {
+	fetchCalls.length = 0;
+	promptValue = "https://youtu.be/dQw4w9WgXcQ";
+	const editor = makeEditor("<!-- YSummary:start -->");
+	await new InsertTranscriptCommand({ app: makeApp() }).execute(
+		editor,
+		makeTargetFile("target.md"),
+	);
+	expect(fetchCalls).toHaveLength(0);
+});

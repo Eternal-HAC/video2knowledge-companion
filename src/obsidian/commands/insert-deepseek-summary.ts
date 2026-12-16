@@ -27,13 +27,14 @@ import {
 } from "../local-task-client";
 import {
 	createLocalTaskProgress,
+	NOTE_CHANGED_BEFORE_SUBMISSION,
 	type LocalTaskProgress,
 	type LocalTaskProgressFactory,
 } from "../local-task-progress";
 import { BilibiliPagesModal } from "../modals/bilibili-pages-modal";
 import { PromptModal } from "../modals/prompt-modal";
 import {
-	getManagedRegionError,
+	previewManagedWrite,
 	replaceSummaryRegion,
 } from "../transcript-region";
 import { obsidianVideo2KnowledgeTransport } from "../video2knowledge-transport";
@@ -224,13 +225,21 @@ export class InsertDeepSeekSummaryCommand {
 		const requestId = this.nextRequestId(target);
 		let editorSnapshot: string | null = null;
 		let progress: LocalTaskProgress | null = null;
+		let submissionAttempted = false;
 		let requestStage: "prepare" | "bilibili-preview" | "summary" =
 			"prepare";
 
 		try {
+			editorSnapshot = editor.getValue();
+			const preview = previewManagedWrite(editor, "summary");
+			if (preview.error) {
+				this.showNotice(INSERT_FAILED_PREFIX + preview.error);
+				return;
+			}
 			const confirmed = await this.getUrlWithConfirmation(
 				editor,
 				targetFile,
+				preview.replace,
 			);
 			if (!confirmed) return;
 			const video = parseLocalVideoUrl(confirmed);
@@ -240,19 +249,16 @@ export class InsertDeepSeekSummaryCommand {
 			}
 			const { source, url } = video;
 			if (!this.isStillInFlight(target, requestId)) return;
-			if (this.isTargetStale(targetFile, target, getCurrentFile)) {
-				this.showNotice(TARGET_CHANGED_MESSAGE);
+			if (
+				this.isTargetStale(targetFile, target, getCurrentFile) ||
+				editor.getValue() !== editorSnapshot
+			) {
+				this.showNotice(NOTE_CHANGED_BEFORE_SUBMISSION);
 				return;
 			}
 
-			editorSnapshot = editor.getValue();
 			const snapshot = editorSnapshot;
 			const baseUrl = this.settings.video2KnowledgeBaseUrl;
-			const regionError = getManagedRegionError(editor);
-			if (regionError) {
-				this.showNotice(INSERT_FAILED_PREFIX + regionError);
-				return;
-			}
 			let bilibiliPages: number[] | undefined;
 			if (source === "bilibili") {
 				requestStage = "bilibili-preview";
@@ -262,7 +268,7 @@ export class InsertDeepSeekSummaryCommand {
 					this.isTargetStale(targetFile, target, getCurrentFile) ||
 					editor.getValue() !== snapshot
 				) {
-					this.showNotice(TARGET_CHANGED_MESSAGE);
+					this.showNotice(NOTE_CHANGED_BEFORE_SUBMISSION);
 					return;
 				}
 				if (preview.totalPages === 1) {
@@ -283,7 +289,7 @@ export class InsertDeepSeekSummaryCommand {
 						) ||
 						editor.getValue() !== snapshot
 					) {
-						this.showNotice(TARGET_CHANGED_MESSAGE);
+						this.showNotice(NOTE_CHANGED_BEFORE_SUBMISSION);
 						return;
 					}
 				}
@@ -304,6 +310,8 @@ export class InsertDeepSeekSummaryCommand {
 				this.isTargetStale(targetFile, target, getCurrentFile) ||
 				editor.getValue() !== snapshot;
 
+			// Injected runners own submission and cannot report the POST boundary.
+			submissionAttempted = !!customRunner;
 			const runner =
 				customRunner ??
 				new SummaryRunner({
@@ -313,6 +321,10 @@ export class InsertDeepSeekSummaryCommand {
 							progress?.requestRetry?.() ??
 							Promise.resolve(false),
 						isCancelled,
+						undefined,
+						() => {
+							submissionAttempted = true;
+						},
 					),
 				});
 			const summary = await runner.run(
@@ -355,7 +367,11 @@ export class InsertDeepSeekSummaryCommand {
 				(editorSnapshot !== null &&
 					editor.getValue() !== editorSnapshot)
 			) {
-				this.showNotice(TARGET_CHANGED_MESSAGE);
+				this.showNotice(
+					submissionAttempted
+						? TARGET_CHANGED_MESSAGE
+						: NOTE_CHANGED_BEFORE_SUBMISSION,
+				);
 				return;
 			}
 			if (progress?.isCancelled()) {
@@ -377,6 +393,7 @@ export class InsertDeepSeekSummaryCommand {
 	private async getUrlWithConfirmation(
 		editor: Editor,
 		targetFile: TFile,
+		replace: boolean,
 	): Promise<string | null> {
 		const detectedUrl = await this.detectUrl(editor, targetFile);
 		try {
@@ -384,6 +401,7 @@ export class InsertDeepSeekSummaryCommand {
 				this.app,
 				detectedUrl || undefined,
 				"Video URL",
+				{ path: targetFile.path, action: "summary", replace },
 			);
 			const userUrl = await new Promise<string>((resolve, reject) => {
 				prompt.openAndGetValue(resolve, reject);

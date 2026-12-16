@@ -133,11 +133,16 @@ export function replaceSummaryRegion(
 	replaceManagedRegion(editor, content, SUMMARY_REGION, onError);
 }
 
-export function getManagedRegionError(editor: Editor): string | null {
-	return regionError(
-		getTranscriptRegionState(editor),
-		getSummaryRegionState(editor),
-	);
+export function previewManagedWrite(
+	editor: Editor,
+	region: "transcript" | "summary",
+) {
+	const transcript = getTranscriptRegionState(editor);
+	const summary = getSummaryRegionState(editor);
+	return {
+		error: regionError(transcript, summary),
+		replace: (region === "summary" ? summary : transcript).type === "valid",
+	};
 }
 
 function regionError(

@@ -2,6 +2,9 @@ import { Notice } from "obsidian";
 
 import type { TranscriptionTask } from "src/video2knowledge/types";
 
+export const NOTE_CHANGED_BEFORE_SUBMISSION =
+	"The target note changed. No task was submitted. Review the note and try again.";
+
 export type LocalTaskKind = "transcription" | "summary";
 
 export interface LocalTaskProgress {
