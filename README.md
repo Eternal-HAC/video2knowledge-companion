@@ -4,9 +4,15 @@ Video2Knowledge Companion captures video transcripts in your notes. It can fetch
 
 The plugin preserves user-authored content by writing generated text only inside controlled transcript and summary regions.
 
-Install [Video2Knowledge Companion 0.9.0](https://github.com/Eternal-HAC/video2knowledge-companion/releases/tag/0.9.0) manually. This release requires Obsidian 0.16.0 or newer for tab and split view support.
+Install [Video2Knowledge Companion 0.10.0](https://github.com/Eternal-HAC/video2knowledge-companion/releases/tag/0.10.0) manually. This release requires Obsidian 0.16.0 or newer for tab and split view support.
 
-## What's new in 0.9.0
+## What's new in 0.10.0
+
+The progress notice distinguishes checking the service, submitting a task and reading the result. Stopping during the service check sends no task. Once submission starts, the backend may continue even after you stop waiting.
+
+If a read fails temporarily, the notice and status bar show the remaining retry time for a single task. Choose **Retry read** within 30 seconds to read that same task again. The button stays in place during the countdown. After the deadline, check the local service before starting another task.
+
+## Confirming note changes
 
 Before you fetch captions, transcribe locally or generate a summary, check the note path and whether the command will add or replace a section. Generating a summary may send transcript text to DeepSeek and incur API charges. Cancel to leave the note untouched. If the note changes during confirmation, review your edits and run the command again.
 
@@ -23,7 +29,7 @@ Before you fetch captions, transcribe locally or generate a summary, check the n
 - Update controlled transcript and summary regions without replacing surrounding note content.
 - Use the companion Web Clipper template in `templates/` to create source-linked notes.
 
-## Getting started with 0.9.0
+## Getting started
 
 Choose **Stop waiting** to prevent a pending download from changing your note. A task already submitted to the local service may continue running.
 

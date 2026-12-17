@@ -2,6 +2,18 @@
 
 ## 当前阶段
 
+### 2026-12-17 [0.10.0 发行版](https://github.com/Eternal-HAC/video2knowledge-companion/releases/tag/0.10.0)
+
+本版改进本地任务进度提示、停止等待和失败重读倒计时。最低 Obsidian 版本保持 0.16.0。
+
+### 2026-12-16 0.10.0 本地候选版
+
+- [正式版 0.9.0](https://github.com/Eternal-HAC/video2knowledge-companion/releases/tag/0.9.0) 已发布，远端提交 c41f63c，四个资产已回下载核验。下方 RC1 记录为发布前快照。
+- 开发依赖只更新两份 semver 6.3.1 至 6.3.2 和一份 7.7.4 至 7.8.6。生产和含开发依赖两次 npm audit 均为零告警。未新增依赖。
+- 自动化通过 22 套 647 项，含倒计时、休眠后过期、停止与超时。lint、格式、构建与发布元数据通过。ZIP 三文件哈希与隔离库部署一致。模拟环境实包测试首次缺少定时器接口，补齐测试环境后通过。
+- Windows Obsidian 1.15.0 独立测试库使用本机模拟服务。检查阶段停止时任务数为零。摘要首次下载返回 503，状态栏和通知同步显示 30 秒与 22 秒，按钮保持原位。重读成功，1 次摘要提交、2 次读取。转录读取期间停止，22 秒后迟到响应未改变笔记 SHA-256。未请求真实模型。证据位于 .runtime/v010-20261216/desktop/evidence.json 和 verified/smoke-result.json。
+- [上游申请 #93](https://github.com/lstrzepek/obsidian-yt-transcript/issues/93) 仍开放且未收到评论。按 ID 与仓库名核对社区目录，未找到本插件。未重复提交申请。
+
 ### 2026-12-16
 
 #### 0.9.0 本地候选版

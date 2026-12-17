@@ -14,9 +14,14 @@ jest.mock("obsidian", () => ({
 }));
 
 import { Notice } from "obsidian";
+import {
+	SummaryRunError,
+	TranscriptionRunError,
+} from "src/video2knowledge/types";
 
 import {
 	createLocalTaskProgress,
+	serviceCheckNotice,
 	createTrackedLocalTaskProgressFactory,
 	LocalTaskProgressController,
 	LocalTaskStatusTracker,
@@ -61,6 +66,26 @@ function createStatusSurface() {
 	};
 	return { surface, messages, visibility };
 }
+
+describe("service check notices", () => {
+	it.each([SummaryRunError, TranscriptionRunError])(
+		"distinguishes timeout and cancellation before submission for %p",
+		(RunError) => {
+			expect(
+				serviceCheckNotice(new RunError("timeout", "secret"), false),
+			).toBe("The local service check timed out. No task was submitted.");
+			expect(
+				serviceCheckNotice(new RunError("cancelled", "secret"), false),
+			).toBe("Service check stopped. No task was submitted.");
+		},
+	);
+	it("preserves other failures unless stopped", () => {
+		expect(serviceCheckNotice(new Error("private"), false)).toBeNull();
+		expect(serviceCheckNotice(new Error("private"), true)).toBe(
+			"Service check stopped. No task was submitted.",
+		);
+	});
+});
 
 describe("LocalTaskProgressController", () => {
 	it("shows only a bounded status and valid rounded percentage", () => {
@@ -111,7 +136,7 @@ describe("LocalTaskProgressController", () => {
 		expect(progress.isCancelled()).toBe(true);
 		expect(state.disabled).toEqual([true]);
 		expect(state.messages).toEqual([
-			"Local transcription: stopping local wait; the backend task may continue.",
+			"Local transcription: stopped before submission.",
 		]);
 	});
 
@@ -168,6 +193,79 @@ describe("createLocalTaskProgress", () => {
 		global.document = originalDocument;
 	});
 
+	it("keeps the retry button focused while counting down and clears the clock on retry", async () => {
+		jest.useFakeTimers();
+		try {
+			const state = createStatusSurface();
+			const progress = createTrackedLocalTaskProgressFactory(
+				new LocalTaskStatusTracker(state.surface),
+			)("summary");
+			const notice = (
+				Notice as unknown as { instances: MockNoticeInstance[] }
+			).instances[0];
+			const pending = progress.requestRetry!();
+			const initial = notice.messages[notice.messages.length - 1];
+			expect(initial.children[0].textContent).toContain("30s");
+			jest.advanceTimersByTime(29000);
+			expect(initial.children[0].textContent).toContain("1s");
+			expect(state.messages[state.messages.length - 1]).toBe(
+				initial.children[0].textContent,
+			);
+			expect(
+				notice.messages[notice.messages.length - 1].children[1],
+			).toBe(initial.children[1]);
+			initial.children[1].click!();
+			await expect(pending).resolves.toBe(true);
+			expect(jest.getTimerCount()).toBe(0);
+			progress.close();
+		} finally {
+			jest.useRealTimers();
+		}
+	});
+	it("rejects a late retry after sleep even before timers resume", async () => {
+		jest.useFakeTimers();
+		try {
+			const progress = createLocalTaskProgress("summary");
+			const notice = (
+				Notice as unknown as { instances: MockNoticeInstance[] }
+			).instances[0];
+			const pending = progress.requestRetry!();
+			jest.setSystemTime(Date.now() + 31000);
+			notice.messages[notice.messages.length - 1].children[1].click!();
+			await expect(pending).resolves.toBe(false);
+			expect(jest.getTimerCount()).toBe(0);
+			progress.close();
+		} finally {
+			jest.useRealTimers();
+		}
+	});
+	it("shows the submission phase and warns on stopping before the first poll", () => {
+		const state = createSurface();
+		const progress = new LocalTaskProgressController(
+			"summary",
+			state.surface,
+		);
+		progress.submitting();
+		progress.cancel();
+		progress.submitting();
+		expect(state.messages).toEqual([
+			"DeepSeek summary: submitting task…",
+			"DeepSeek summary: stopping local wait; the backend task may continue.",
+		]);
+	});
+	it("shows download without claiming the note is complete", () => {
+		const state = createSurface();
+		const progress = new LocalTaskProgressController(
+			"summary",
+			state.surface,
+		);
+		progress.update({
+			taskId: "private",
+			status: "completed",
+			progress: 100,
+		});
+		expect(state.messages).toEqual(["DeepSeek summary: reading result…"]);
+	});
 	it.each(["Retry read", "Stop waiting", "close", "expire"])(
 		"settles the recovery prompt once on %s",
 		async (action) => {
@@ -206,7 +304,7 @@ describe("createLocalTaskProgress", () => {
 		).instances[0];
 		let fragment = notice.messages[notice.messages.length - 1];
 		expect(fragment.children[0].textContent).toBe(
-			"Local transcription started…",
+			"Local transcription: checking local service…",
 		);
 		expect(fragment.children[1]).toMatchObject({
 			type: "button",
@@ -241,7 +339,9 @@ describe("createLocalTaskProgress", () => {
 		const createProgress = createTrackedLocalTaskProgressFactory(tracker);
 		const progress = createProgress("summary");
 
-		expect(state.messages).toEqual(["DeepSeek summary started…"]);
+		expect(state.messages).toEqual([
+			"DeepSeek summary: checking local service…",
+		]);
 		expect(state.visibility).toEqual([true]);
 
 		progress.update({

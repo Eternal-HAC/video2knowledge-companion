@@ -25,6 +25,7 @@ import {
 } from "../local-task-client";
 import {
 	createLocalTaskProgress,
+	serviceCheckNotice,
 	NOTE_CHANGED_BEFORE_SUBMISSION,
 	type LocalTaskProgress,
 	type LocalTaskProgressFactory,
@@ -322,6 +323,7 @@ export class InsertAsrTranscriptCommand {
 						undefined,
 						() => {
 							submissionAttempted = true;
+							progress?.submitting?.();
 						},
 					),
 				});
@@ -371,6 +373,16 @@ export class InsertAsrTranscriptCommand {
 						: NOTE_CHANGED_BEFORE_SUBMISSION,
 				);
 				return;
+			}
+			if (!submissionAttempted && progress) {
+				const notice = serviceCheckNotice(
+					error,
+					progress.isCancelled(),
+				);
+				if (notice) {
+					this.showNotice(notice);
+					return;
+				}
 			}
 			if (progress?.isCancelled()) {
 				this.showNotice(CANCELLED_MESSAGE);

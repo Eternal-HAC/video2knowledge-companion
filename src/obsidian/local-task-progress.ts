@@ -1,13 +1,34 @@
 import { Notice } from "obsidian";
 
-import type { TranscriptionTask } from "src/video2knowledge/types";
+import {
+	SummaryRunError,
+	TranscriptionRunError,
+	type TranscriptionTask,
+} from "src/video2knowledge/types";
 
 export const NOTE_CHANGED_BEFORE_SUBMISSION =
 	"The target note changed. No task was submitted. Review the note and try again.";
 
+export function serviceCheckNotice(
+	error: unknown,
+	stopped: boolean,
+): string | null {
+	const kind =
+		error instanceof SummaryRunError ||
+		error instanceof TranscriptionRunError
+			? error.kind
+			: null;
+	if (stopped || kind === "cancelled")
+		return "Service check stopped. No task was submitted.";
+	if (kind === "timeout")
+		return "The local service check timed out. No task was submitted.";
+	return null;
+}
+
 export type LocalTaskKind = "transcription" | "summary";
 
 export interface LocalTaskProgress {
+	submitting?(): void;
 	requestRetry?(): Promise<boolean>;
 	isCancelled(): boolean;
 	update(task: TranscriptionTask): void;
@@ -40,7 +61,7 @@ const STATUS_LABELS: Record<TranscriptionTask["status"], string> = {
 	queued: "queued",
 	processing: "processing",
 	cancelling: "backend cancellation in progress",
-	completed: "finalizing result",
+	completed: "reading result…",
 	failed: "task failed",
 	cancelled: "task cancelled",
 };
@@ -96,6 +117,7 @@ export class LocalTaskStatusTracker {
 
 export class LocalTaskProgressController implements LocalTaskProgress {
 	private cancelled = false;
+	private submitted = false;
 	private closed = false;
 	private finishRetry?: (retry: boolean) => void;
 
@@ -103,6 +125,12 @@ export class LocalTaskProgressController implements LocalTaskProgress {
 		private readonly kind: LocalTaskKind,
 		private readonly surface: LocalTaskProgressSurface,
 	) {}
+
+	submitting(): void {
+		if (this.closed || this.cancelled) return;
+		this.submitted = true;
+		this.surface.setMessage(LABELS[this.kind] + ": submitting task…");
+	}
 
 	requestRetry(): Promise<boolean> {
 		if (
@@ -113,23 +141,42 @@ export class LocalTaskProgressController implements LocalTaskProgress {
 		)
 			return Promise.resolve(false);
 		return new Promise((resolve) => {
-			const expire = setTimeout(() => finish(false), 30000);
+			this.submitted = true;
+			const start = performance.now();
+			const wallStart = Date.now();
+			// A suspended renderer may resume with a click queued ahead of its timer.
+			const remaining = () =>
+				30000 -
+				Math.max(performance.now() - start, Date.now() - wallStart);
+			const tick = () => {
+				const seconds = Math.ceil(remaining() / 1000);
+				if (seconds <= 0) {
+					finish(false);
+					return;
+				}
+				this.surface.setMessage(
+					LABELS[this.kind] +
+						": read failed. Retry within " +
+						seconds +
+						"s without creating another task.",
+				);
+			};
+			const timer = setInterval(tick, 1000);
 			const finish = (retry: boolean) => {
 				if (this.finishRetry !== finish) return;
 				this.finishRetry = undefined;
-				clearTimeout(expire);
+				clearInterval(timer);
+				const accepted = retry && remaining() > 0;
 				this.surface.setRetry?.(null);
-				if (retry)
+				if (accepted)
 					this.surface.setMessage(
 						`${LABELS[this.kind]}: reading the same task again…`,
 					);
-				resolve(retry);
+				resolve(accepted);
 			};
 			this.finishRetry = finish;
 			this.surface.setRetry?.(() => finish(true));
-			this.surface.setMessage(
-				`${LABELS[this.kind]}: read failed. Retry within 30 seconds without creating another task.`,
-			);
+			tick();
 		});
 	}
 
@@ -139,7 +186,10 @@ export class LocalTaskProgressController implements LocalTaskProgress {
 		this.finishRetry?.(false);
 		this.surface.setCancelDisabled(true);
 		this.surface.setMessage(
-			`${LABELS[this.kind]}: stopping local wait; the backend task may continue.`,
+			this.submitted
+				? LABELS[this.kind] +
+						": stopping local wait; the backend task may continue."
+				: LABELS[this.kind] + ": stopped before submission.",
 		);
 	}
 
@@ -149,6 +199,13 @@ export class LocalTaskProgressController implements LocalTaskProgress {
 
 	update(task: TranscriptionTask): void {
 		if (this.closed || this.cancelled) return;
+		this.submitted = true;
+		if (task.status === "completed") {
+			this.surface.setMessage(
+				LABELS[this.kind] + ": " + STATUS_LABELS.completed,
+			);
+			return;
+		}
 		const percent = formatProgress(task.progress);
 		this.surface.setMessage(
 			`${LABELS[this.kind]}: ${STATUS_LABELS[task.status]}${percent}.`,
@@ -168,12 +225,14 @@ export function createLocalTaskProgress(
 	mirror?: LocalTaskProgressSurface,
 ): LocalTaskProgress {
 	const notice = new Notice("", 0);
-	let message = `${LABELS[kind]} started…`;
+	let message = `${LABELS[kind]}: checking local service…`;
 	let cancelDisabled = false;
 	let retry: (() => void) | null = null;
+	let messageNode: Text | undefined;
 	const render = () => {
 		const fragment = document.createDocumentFragment();
-		fragment.append(document.createTextNode(message));
+		messageNode = document.createTextNode(message);
+		fragment.append(messageNode);
 		if (retry) {
 			const read = document.createElement("button");
 			read.className = "video2knowledge-task-progress__cancel";
@@ -196,10 +255,12 @@ export function createLocalTaskProgress(
 	const controller = new LocalTaskProgressController(kind, {
 		setRetry: (next) => {
 			retry = next;
+			messageNode = undefined;
 		},
 		setMessage: (nextMessage) => {
 			message = nextMessage;
-			render();
+			if (messageNode) messageNode.textContent = message;
+			else render();
 			mirror?.setMessage(nextMessage);
 		},
 		setCancelDisabled: (disabled) => {
@@ -220,7 +281,10 @@ export function createTrackedLocalTaskProgressFactory(
 	tracker: LocalTaskStatusTracker,
 ): LocalTaskProgressFactory {
 	return (kind) =>
-		createLocalTaskProgress(kind, tracker.open(`${LABELS[kind]} started…`));
+		createLocalTaskProgress(
+			kind,
+			tracker.open(`${LABELS[kind]}: checking local service…`),
+		);
 }
 
 function formatProgress(progress: number | undefined): string {
