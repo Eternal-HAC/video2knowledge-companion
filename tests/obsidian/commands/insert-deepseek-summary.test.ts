@@ -20,6 +20,9 @@ jest.mock("obsidian", () => ({
 		addStatusBarItem() {
 			return {
 				style: { display: "" },
+				setCssStyles(styles: { display: string }) {
+					Object.assign(this.style, styles);
+				},
 				setAttribute: jest.fn(),
 				setText: jest.fn(),
 			};
