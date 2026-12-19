@@ -52,6 +52,7 @@ let promptValue = "";
 let noticeMessages: string[] = [];
 let clipboardText = "";
 let clipboardShouldFail = false;
+let clipboardReads = 0;
 
 const fetchCalls: string[] = [];
 let promptInitialValues: string[] = [];
@@ -81,6 +82,7 @@ jest.mock("src/obsidian/modals/prompt-modal", () => ({
 Object.defineProperty(navigator, "clipboard", {
 	value: {
 		readText: async () => {
+			clipboardReads++;
 			if (clipboardShouldFail) throw new Error("Clipboard denied");
 			return clipboardText;
 		},
@@ -142,6 +144,7 @@ describe("InsertTranscriptCommand detection priority", () => {
 		promptInitialValues = [];
 		noticeMessages = [];
 		clipboardText = "";
+		clipboardReads = 0;
 		clipboardShouldFail = false;
 		fetchCalls.length = 0;
 	});
@@ -192,6 +195,7 @@ describe("InsertTranscriptCommand detection priority", () => {
 			"https://www.youtube.com/watch?v=klmnopqrstu",
 		);
 		await command.execute(editor, targetFile);
+		expect(clipboardReads).toBe(0);
 		expect(promptInitialValues).toEqual([
 			"https://www.youtube.com/watch?v=abcdefghijk",
 		]);
@@ -213,6 +217,7 @@ describe("InsertTranscriptCommand detection priority", () => {
 			"https://www.youtube.com/watch?v=klmnopqrstu",
 		);
 		await command.execute(editor, targetFile);
+		expect(clipboardReads).toBe(0);
 		expect(promptInitialValues).toEqual([
 			"https://www.youtube.com/watch?v=klmnopqrstu",
 		]);
@@ -231,6 +236,7 @@ describe("InsertTranscriptCommand detection priority", () => {
 		});
 		const editor = makeEditor("# Note");
 		await command.execute(editor, targetFile);
+		expect(clipboardReads).toBe(1);
 		expect(promptInitialValues).toEqual([
 			"https://www.youtube.com/watch?v=vwxyz123456",
 		]);
@@ -283,6 +289,7 @@ describe("InsertTranscriptCommand detection priority", () => {
 		});
 		const editor = makeEditor("# Note");
 		await command.execute(editor, targetFile);
+		expect(clipboardReads).toBe(1);
 		expect(promptInitialValues).toEqual([
 			"https://www.youtube.com/watch?v=vwxyz123456",
 		]);

@@ -157,40 +157,50 @@ describe("LocalTaskProgressController", () => {
 });
 
 describe("createLocalTaskProgress", () => {
-	const originalDocument = global.document;
-
+	const originalFragment = globalThis.createFragment;
 	beforeEach(() => {
 		(Notice as unknown as { instances: MockNoticeInstance[] }).instances =
 			[];
-		global.document = {
-			createDocumentFragment: () => {
-				const fragment: FakeNode = {
-					type: "fragment",
-					children: [],
-				};
-				return Object.assign(fragment, {
-					append: (...nodes: FakeNode[]) =>
-						fragment.children.push(...nodes),
-				});
-			},
-			createTextNode: (text: string) => ({
-				type: "text",
-				textContent: text,
-				children: [],
-			}),
-			createElement: () => {
-				const button: FakeNode = { type: "button", children: [] };
-				return Object.assign(button, {
-					addEventListener: (_event: string, handler: () => void) => {
-						button.click = handler;
-					},
-				});
-			},
-		} as unknown as Document;
+		globalThis.createFragment = () => {
+			const children: FakeNode[] = [];
+			return {
+				type: "fragment",
+				children,
+				createSpan: ({ text }: { text: string }) => {
+					const span: FakeNode = {
+						type: "text",
+						textContent: text,
+						children: [],
+					};
+					children.push(span);
+					return span;
+				},
+				createEl: (
+					_tag: string,
+					{ text, cls }: { text: string; cls: string },
+				) => {
+					const button: FakeNode = {
+						type: "button",
+						textContent: text,
+						className: cls,
+						children: [],
+					};
+					children.push(button);
+					return Object.assign(button, {
+						addEventListener: (
+							_event: string,
+							handler: () => void,
+						) => {
+							button.click = handler;
+						},
+					});
+				},
+			} as unknown as DocumentFragment;
+		};
 	});
 
 	afterAll(() => {
-		global.document = originalDocument;
+		globalThis.createFragment = originalFragment;
 	});
 
 	it("keeps the retry button focused while counting down and clears the clock on retry", async () => {

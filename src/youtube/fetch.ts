@@ -1,3 +1,4 @@
+import { isRecord } from "src/is-record";
 import type { TranscriptResponse } from "src/transcript/types";
 
 import type { HttpClient } from "./http";
@@ -35,44 +36,21 @@ export async function fetchTranscript(
 			);
 		}
 
-		const playerData = await fetchPlayerData(videoId, http, config);
-		const title = playerData.videoDetails?.title || "Unknown";
-
-		const captionsData =
-			playerData.captions?.playerCaptionsTracklistRenderer;
-		if (!captionsData || !captionsData.captionTracks) {
-			throw new YouTubeTranscriptError(
-				new Error("No captions available for this video"),
-			);
-		}
-
-		const langCode = config?.lang || "en";
-		const captionTrack = findCaptionTrack(
-			captionsData.captionTracks,
-			langCode,
-		);
-		if (!captionTrack) {
-			const availableLangs = captionsData.captionTracks
-				.map((t: any) => t.languageCode)
-				.join(", ");
-			throw new YouTubeTranscriptError(
-				new Error(
-					`No transcript found for language '${langCode}'. Available: ${availableLangs}`,
-				),
-			);
-		}
-
+		const { title, tracks } = await fetchPlayerData(videoId, http, config);
+		const captionTrack = findCaptionTrack(tracks, config?.lang || "en");
 		const lines = await fetchTranscriptFromUrl(captionTrack.baseUrl, http);
 
 		return {
 			title: decodeHtml(title),
 			lines,
 		};
-	} catch (err: any) {
+	} catch (err: unknown) {
 		if (err instanceof YouTubeTranscriptError) {
 			throw err;
 		}
-		throw new YouTubeTranscriptError(err);
+		throw new YouTubeTranscriptError(
+			new Error("Could not retrieve YouTube captions."),
+		);
 	}
 }
 
@@ -91,11 +69,40 @@ function extractVideoIdFromUrl(url: string): string | null {
 	return null;
 }
 
+interface CaptionTrack {
+	languageCode: string;
+	baseUrl: string;
+}
+
+function isCaptionTrack(value: unknown): value is CaptionTrack {
+	if (
+		!isRecord(value) ||
+		typeof value.languageCode !== "string" ||
+		!value.languageCode.trim() ||
+		typeof value.baseUrl !== "string"
+	)
+		return false;
+	try {
+		const url = new URL(value.baseUrl);
+		return (
+			url.protocol === "https:" &&
+			!url.username &&
+			!url.password &&
+			!url.port &&
+			(url.hostname === "youtube.com" ||
+				url.hostname.endsWith(".youtube.com")) &&
+			url.pathname === "/api/timedtext"
+		);
+	} catch {
+		return false;
+	}
+}
+
 async function fetchPlayerData(
 	videoId: string,
 	http: HttpClient,
 	config?: TranscriptConfig,
-): Promise<any> {
+): Promise<{ title: string; tracks: CaptionTrack[] }> {
 	const context = {
 		...INNERTUBE_CONTEXT,
 		client: {
@@ -117,49 +124,58 @@ async function fetchPlayerData(
 		body,
 	});
 
-	const data = JSON.parse(responseText);
-
-	const playabilityStatus = data.playabilityStatus;
-	if (playabilityStatus) {
-		if (playabilityStatus.status === "ERROR") {
-			throw new Error(playabilityStatus.reason || "Video unavailable");
-		}
-		if (playabilityStatus.status === "LOGIN_REQUIRED") {
-			throw new Error("This video requires login to view");
-		}
-		if (playabilityStatus.status === "UNPLAYABLE") {
-			throw new Error(playabilityStatus.reason || "Video is unplayable");
+	const data: unknown = JSON.parse(responseText);
+	if (!isRecord(data)) throw new Error("Invalid player data");
+	if (isRecord(data.playabilityStatus)) {
+		switch (data.playabilityStatus.status) {
+			case "ERROR":
+				throw new YouTubeTranscriptError(
+					new Error("Video unavailable"),
+				);
+			case "LOGIN_REQUIRED":
+				throw new YouTubeTranscriptError(
+					new Error("This video requires login to view"),
+				);
+			case "UNPLAYABLE":
+				throw new YouTubeTranscriptError(
+					new Error("Video is unplayable"),
+				);
 		}
 	}
 
-	return data;
+	const title = isRecord(data.videoDetails)
+		? data.videoDetails.title
+		: undefined;
+	const renderer = isRecord(data.captions)
+		? data.captions.playerCaptionsTracklistRenderer
+		: undefined;
+	const tracks =
+		isRecord(renderer) && Array.isArray(renderer.captionTracks)
+			? renderer.captionTracks.filter(isCaptionTrack)
+			: [];
+	if (!tracks.length)
+		throw new YouTubeTranscriptError(
+			new Error("No captions available for this video"),
+		);
+	return {
+		title: typeof title === "string" && title.trim() ? title : "Unknown",
+		tracks,
+	};
 }
 
-function findCaptionTrack(captionTracks: any[], langCode: string): any {
-	let track = captionTracks.find((t: any) => t.languageCode === langCode);
-	if (track) return track;
-
-	track = captionTracks.find((t: any) =>
-		t.languageCode.startsWith(langCode + "-"),
+function findCaptionTrack(tracks: CaptionTrack[], lang: string): CaptionTrack {
+	return (
+		tracks.find((t) => t.languageCode === lang) ??
+		tracks.find((t) => t.languageCode.startsWith(lang + "-")) ??
+		tracks.find((t) => lang.startsWith(t.languageCode + "-")) ??
+		tracks[0]
 	);
-	if (track) return track;
-
-	track = captionTracks.find((t: any) =>
-		langCode.startsWith(t.languageCode + "-"),
-	);
-	if (track) return track;
-
-	if (captionTracks.length > 0) {
-		return captionTracks[0];
-	}
-
-	return null;
 }
 
 async function fetchTranscriptFromUrl(
 	transcriptUrl: string,
 	http: HttpClient,
-): Promise<any[]> {
+): Promise<TranscriptResponse["lines"]> {
 	const responseText = await http.request({
 		url: transcriptUrl,
 		method: "GET",
@@ -183,7 +199,7 @@ function decodeHtml(text: string): string {
 		.replace(/&apos;/g, "'")
 		.replace(/&lt;/g, "<")
 		.replace(/&gt;/g, ">")
-		.replace(/&#(\d+);/g, (_, code) =>
+		.replace(/&#(\d+);/g, (_, code: string) =>
 			String.fromCharCode(parseInt(code, 10)),
 		)
 		.replace(/\\n/g, " ")

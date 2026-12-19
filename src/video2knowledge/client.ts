@@ -1,3 +1,4 @@
+import { isRecord } from "src/is-record";
 import {
 	Video2KnowledgeClientError,
 	type BilibiliPage,
@@ -338,17 +339,8 @@ export class Video2KnowledgeClient {
 }
 
 function validateRequestedBilibiliPages(value: unknown): number[] {
-	if (!Array.isArray(value) || value.length === 0) {
-		throw new Video2KnowledgeClientError(
-			"invalid-request",
-			"bilibiliPages must be a non-empty array of distinct positive integers.",
-		);
-	}
-	const pages = value.slice();
-	if (
-		pages.some((page) => !isPositiveInteger(page)) ||
-		new Set(pages).size !== pages.length
-	) {
+	const pages = distinctPages(value);
+	if (!pages?.length) {
 		throw new Video2KnowledgeClientError(
 			"invalid-request",
 			"bilibiliPages must be a non-empty array of distinct positive integers.",
@@ -388,18 +380,23 @@ function validateResponseBilibiliPages(
 	if (!Array.isArray(value)) {
 		throw protocolError('"previous_pages" must be an array or null');
 	}
-	if (
-		value.some(
-			(page) =>
-				!isPositiveInteger(page) || !availablePages.has(page as number),
-		) ||
-		new Set(value).size !== value.length
-	) {
+	const pages = distinctPages(value);
+	if (!pages || pages.some((page) => !availablePages.has(page))) {
 		throw protocolError(
 			'"previous_pages" must contain distinct available page numbers',
 		);
 	}
-	return value.slice() as number[];
+	return pages;
+}
+
+function distinctPages(value: unknown): number[] | null {
+	if (!Array.isArray(value)) return null;
+	const pages = new Set<number>();
+	for (const page of value) {
+		if (!isPositiveInteger(page) || pages.has(page)) return null;
+		pages.add(page);
+	}
+	return [...pages];
 }
 
 function isPositiveInteger(value: unknown): value is number {
@@ -476,10 +473,6 @@ function requireNonEmpty(value: string, field: string): string {
 function nonEmptyString(value: unknown): string | null {
 	if (typeof value !== "string") return null;
 	return value.trim().length > 0 ? value : null;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function parseTransportResponse(value: unknown): TransportResponse | null {

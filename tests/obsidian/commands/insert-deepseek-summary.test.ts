@@ -103,7 +103,7 @@ let promptInitialValues: string[] = [];
 let clipboardText = "";
 
 Object.defineProperty(navigator, "clipboard", {
-	value: { readText: async () => clipboardText },
+	value: { readText: jest.fn(async () => clipboardText) },
 	configurable: true,
 });
 
@@ -112,6 +112,7 @@ beforeEach(() => {
 	promptCancelled = false;
 	promptInitialValues = [];
 	clipboardText = "";
+	jest.mocked(navigator.clipboard.readText).mockClear();
 	jest.mocked(BilibiliPagesModal).mockClear();
 });
 
@@ -249,6 +250,36 @@ function buildCommand(
 }
 
 describe("InsertDeepSeekSummaryCommand", () => {
+	it.each(["note", "selection", "clipboard", "denied"])(
+		"only reads the clipboard as a fallback and never submits on cancel (%s)",
+		async (origin) => {
+			clipboardText = "private context " + URL_B;
+			promptCancelled = true;
+			const read = jest.mocked(navigator.clipboard.readText);
+			if (origin === "denied")
+				read.mockRejectedValueOnce(new Error("private"));
+			const { runner, calls } = makeRunner();
+			const { command, notices } = buildCommand({
+				runner,
+				app: makeApp(origin === "note" ? { source: URL } : {}),
+			});
+			const editor = makeEditor(
+				"# Note",
+				origin === "selection" ? URL : "",
+			);
+			await command.execute(editor, file());
+			expect(read).toHaveBeenCalledTimes(
+				origin === "clipboard" || origin === "denied" ? 1 : 0,
+			);
+			expect(promptInitialValues).toEqual([
+				origin === "denied" ? "" : origin === "clipboard" ? URL_B : URL,
+			]);
+			expect(calls).toHaveLength(0);
+			expect(notices).toHaveLength(0);
+			expect(editor.getValue()).toBe("# Note");
+		},
+	);
+
 	it("retains the Bilibili part but removes unrelated fields before preview and submission", async () => {
 		promptValue = BILIBILI_URL_P2 + "&token=synthetic#private";
 		const preview = jest

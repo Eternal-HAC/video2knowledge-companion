@@ -91,8 +91,8 @@ Video2Knowledge Companion 帮助用户把 YouTube 或公开 Bilibili 视频的�
 
 ## 后续阶段
 
-1. 0.8.0 已完成桌面验收。正式安装包与版本说明见 [GitHub Releases](https://github.com/Eternal-HAC/video2knowledge-companion/releases)。后端模型名页脚修复随对应后端版本交付。
-2. 核实上游公开许可、贡献者署名和 GitHub 关联，通过 Obsidian Community 面板提交收录并验证安装。
+1. [社区收录](https://community.obsidian.md/plugins/video-to-knowledge-companion)已确认。0.10.3 在隔离库验证了新 ID `video-to-knowledge-companion` 启用、重载和从旧 ID 手动迁移。客户端从目录直接安装另行验证。后端模型名页脚修复随对应后端版本交付。
+2. 已更新安装说明并完成[社区反馈本地复核](docs/community/0.10.2-remediation.md)。按[收录记录](docs/community/0.10.2-review.md)核对目录贡献者字段，跟进下一发行版的来源证明和扫描结果。保留既有公开条目，无需重复提交。
 3. Web Clipper 手工验收暂缓。
 
 ## 明确不做

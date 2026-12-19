@@ -161,11 +161,11 @@ export class LocalTaskProgressController implements LocalTaskProgress {
 						"s without creating another task.",
 				);
 			};
-			const timer = setInterval(tick, 1000);
+			const timer = window.setInterval(tick, 1000);
 			const finish = (retry: boolean) => {
 				if (this.finishRetry !== finish) return;
 				this.finishRetry = undefined;
-				clearInterval(timer);
+				window.clearInterval(timer);
 				const accepted = retry && remaining() > 0;
 				this.surface.setRetry?.(null);
 				if (accepted)
@@ -228,28 +228,28 @@ export function createLocalTaskProgress(
 	let message = `${LABELS[kind]}: checking local service…`;
 	let cancelDisabled = false;
 	let retry: (() => void) | null = null;
-	let messageNode: Text | undefined;
+	let messageNode: HTMLSpanElement | undefined;
 	const render = () => {
-		const fragment = document.createDocumentFragment();
-		messageNode = document.createTextNode(message);
-		fragment.append(messageNode);
+		const fragment = createFragment();
+		messageNode = fragment.createSpan({ text: message });
+		const cls = "video2knowledge-task-progress__cancel";
 		if (retry) {
-			const read = document.createElement("button");
-			read.className = "video2knowledge-task-progress__cancel";
-			read.textContent = "Retry read";
+			const read = fragment.createEl("button", {
+				cls,
+				text: "Retry read",
+			});
 			const onRetry = retry;
 			read.addEventListener("click", (event) => {
 				event?.stopPropagation();
 				onRetry();
 			});
-			fragment.append(read);
 		}
-		const button = document.createElement("button");
-		button.className = "video2knowledge-task-progress__cancel";
-		button.textContent = "Stop waiting";
+		const button = fragment.createEl("button", {
+			cls,
+			text: "Stop waiting",
+		});
 		button.disabled = cancelDisabled;
 		button.addEventListener("click", () => controller.cancel());
-		fragment.append(button);
 		notice.setMessage(fragment);
 	};
 	const controller = new LocalTaskProgressController(kind, {

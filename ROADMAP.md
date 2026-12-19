@@ -53,8 +53,9 @@
 - [x] 完成隔离 Vault 全部插件命令验收：覆盖直连字幕、旧 YouTube 本地 ASR、平台中立 Bilibili 多 P、本地 DeepSeek 摘要、重复执行、目标切换、歧义 marker、插件重载、失败不写入及双任务状态栏。Web Clipper 属于独立浏览器扩展人工闸门。
 - [x] 发布 [GitHub Release 0.7.0](https://github.com/Eternal-HAC/video2knowledge-companion/releases/tag/0.7.0)，核实独立资产与 ZIP 一致。
 - [x] 在上游仓库提交[衍生插件公开许可请求 #93](https://github.com/lstrzepek/obsidian-yt-transcript/issues/93)。
-- [ ] 确认 GitHub 关联、原作者公开许可及署名，通过 Obsidian Community 面板取得申请回执。
-- [ ] 处理官方审核结果，验证公开目录中可以搜索、安装并启用插件。
+- [x] 取得[原作者公开同意](https://github.com/lstrzepek/obsidian-yt-transcript/issues/93#issuecomment-7799496394)，核实仓库贡献记录、README 与 MIT 署名。
+- [x] 已提交收录，核实[公开条目](https://community.obsidian.md/plugins/video-to-knowledge-companion)、作者关联、网站搜索与安装入口。
+- [ ] 核对开发者后台历史回执及目录贡献者字段。客户端目录安装验收见 0.10.2。
 
 ## v0.7 — Beta Hardening
 
@@ -101,7 +102,7 @@
 - [x] 在隔离 Vault 验证真实弹窗、模拟服务请求次数与写入范围。
 - [x] 修正任务提交前的提示，验证健康检查与提交期间的笔记变化，准备本地候选包。
 - [x] 0.9.0 已在 main 发布并回下载验证全部资产。
-- [ ] 跟进上游授权和社区收录，独立于 GitHub 发行流程。
+- [x] 分别核实上游同意、GitHub 发行和官网上架，见[收录记录](docs/community/0.10.2-review.md)。
 
 ## v0.10.0 本地任务进度与读取恢复
 
@@ -109,5 +110,19 @@
 - [x] 区分服务检查、提交与读取，处理停止、超时和倒计时过期。
 - [x] 实包与桌面验证单次重读、提交次数及迟到响应。
 - [x] 确认发布 [0.10.0](https://github.com/Eternal-HAC/video2knowledge-companion/releases/tag/0.10.0)，通过 main 工作流生成发行资产。
+
+## v0.10.1 与 v0.10.2 社区提交
+
+- [x] [0.10.1](https://github.com/Eternal-HAC/video2knowledge-companion/releases/tag/0.10.1) 更新插件 ID、包元数据、安装目录和发行 ZIP 名称，保留 GitHub 仓库名。
+- [x] [0.10.2](https://github.com/Eternal-HAC/video2knowledge-companion/releases/tag/0.10.2) 修正设置标题、状态栏样式、最低版本和回归测试，核验发行资产与构建一致。
+- [x] 按提交计划复核时间戳、剪贴板和重载测试，归档[评分卡 101 项](docs/community/0.10.2-scorecard.csv)。
+- [x] 对照 101 个编号完成[本地排查与修正](docs/community/0.10.2-remediation.md)，保留原始快照。新增类型检查和异常回归。
+- [x] 更新 README 收录和迁移说明，补充剪贴板访问条件及贡献指南。
+
+## v0.10.3 社区反馈修正
+
+- [x] 在独立配置的隔离库停用旧 ID，部署并启用新 ID。实测设置搜索、连接检查、停止等待、摘要重读、分离窗口和冷启动幂等性。
+- [ ] 核验正式资产和来源证明，对照[逐项处理表](docs/community/0.10.2-remediation.csv)记录社区复扫差异。
+- [ ] 在干净隔离库另测客户端目录安装与真实中文输入法选词。
 
 > 各阶段实现方式与优先级可能随审计结果调整。

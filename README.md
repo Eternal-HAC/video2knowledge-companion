@@ -4,9 +4,13 @@ Video2Knowledge Companion captures video transcripts in your notes. It can fetch
 
 The plugin preserves user-authored content by writing generated text only inside controlled transcript and summary regions.
 
-Install [Video2Knowledge Companion 0.10.2](https://github.com/Eternal-HAC/video2knowledge-companion/releases/tag/0.10.2) manually. This release requires Obsidian 1.7.2 or newer for tab and split view support.
+Install [Video2Knowledge Companion from Obsidian Community](https://community.obsidian.md/plugins/video-to-knowledge-companion). Version 0.10.3 requires Obsidian 1.7.2 or newer. If you installed 0.10.0 or earlier by hand, [disable the old copy first](#upgrading-from-the-old-plugin-id).
 
-## What's new in 0.10.0
+## What's new in 0.10.3
+
+On Obsidian 1.13.0 and newer you can search for plugin settings, including **Timestamp interval** and **Test local service**. Earlier supported versions keep the existing settings tab. This update also validates YouTube caption links and stored preferences, improves error handling, and keeps task timers in the main window when you use a pop-out.
+
+## Local task progress and recovery
 
 The progress notice distinguishes checking the service, submitting a task and reading the result. Stopping during the service check sends no task. Once submission starts, the backend may continue even after you stop waiting.
 
@@ -74,17 +78,30 @@ This command requires the desktop app, a running local service, and a DeepSeek a
 
 ## Installation
 
+### Community plugins
+
+In the vault where you want to use the plugin, open **Settings → Community plugins → Browse**, search for **Video2Knowledge Companion** by Eternal-HAC, then choose **Install** and **Enable**. You can also open the [directory entry](https://community.obsidian.md/plugins/video-to-knowledge-companion) and choose **Add to Obsidian**. Check the destination vault before enabling the plugin.
+
+For a first test, open a new note and run **Insert YouTube transcript** from the command palette. Confirm the note path and a public YouTube URL with captions. This check does not require a local service or a DeepSeek account.
+
+### Upgrading from the old plugin ID
+
+Version 0.10.1 changed the plugin ID from `video2knowledge-companion` to `video-to-knowledge-companion`. The GitHub repository name stayed the same. Obsidian can treat the two folders as separate plugins.
+
+1. Finish or stop pending tasks. Note your language, timestamp interval, panel location and local service settings. Back up the old plugin folder, including `data.json` if present.
+2. Disable the old copy **before** installing the new one. Keep its backup until you have verified the new installation. Leave only one copy enabled.
+3. Install the current plugin and re-enter your preferences. The plugin does not migrate settings from the old folder automatically. Check custom hotkeys and reopen the transcript panel.
+4. Verify a command in a test note. Existing transcript and summary markers are unchanged. You do not need to rewrite your notes.
+
 ### Manual release installation
 
-Download `main.js`, `manifest.json`, and `styles.css` from the same release and place them in:
+Download `main.js`, `manifest.json` and `styles.css` from [one GitHub release](https://github.com/Eternal-HAC/video2knowledge-companion/releases/latest). The optional `video-to-knowledge-companion-<version>.zip` contains the same three files. Extract them directly into the following folder, using your vault's configuration directory if it differs from `.obsidian`.
 
 ```text
 <your-vault>/.obsidian/plugins/video-to-knowledge-companion/
 ```
 
 Restart or reload the app, then enable **Video2Knowledge Companion** under Community plugins.
-
-The plugin is not yet listed in the Obsidian Community Plugins directory.
 
 ### Development build
 
@@ -99,7 +116,7 @@ npm run build
 npm run validate-release
 ```
 
-The build creates the ignored `main.js` release asset in the repository root.
+The build creates the ignored `main.js` release asset in the repository root. See [Contributing](CONTRIBUTING.md) for test scope and reporting guidance.
 
 ## Controlled note regions
 
@@ -171,15 +188,11 @@ The client validates the service identity and response shapes. It does not treat
 
 The plugin has no telemetry or analytics.
 
-Depending on the command, it may:
+Direct caption commands contact YouTube for player information and captions. Local commands contact the configured loopback Video2Knowledge service. Insert commands look for a URL in Frontmatter and editor text and write generated Markdown only to the note that initiated the command.
 
-- request public YouTube pages and caption data to retrieve a transcript;
-- connect to the configured loopback Video2Knowledge HTTP service;
-- read selected editor text or clipboard text to prefill a video URL;
-- write generated Markdown only to the note that initiated the command;
-- write copied transcript text to the clipboard when the user uses a copy action.
+If the note and editor do not supply a URL, the insert command may read clipboard text once to prefill the confirmation dialog. It does not monitor the clipboard in the background. Denying clipboard access leaves the URL available for manual entry. Review the proposed URL before confirming. Cancel to skip the request and leave the note unchanged. In the panel, **Copy all** copies only the visible blocks and clicking a quote copies that block.
 
-The plugin does not send API keys, login cookies, tokens, or saved browser credentials. DeepSeek requests and credentials are handled by the separately installed local service. Bilibili login-only, paid, private, and region-restricted content is outside the supported guarantee.
+The plugin does not request your API keys, login cookies, tokens or saved browser credentials. DeepSeek requests and credentials are handled by the separately installed local service. Bilibili login-only, paid, private, and region-restricted content is outside the supported guarantee.
 
 The direct YouTube transcript path uses public YouTube web and Innertube endpoints inherited from the upstream project. Its embedded public client identifier is part of the upstream implementation and is not a user API key.
 
@@ -203,7 +216,12 @@ The repository includes an importable template under `templates/`. It stores the
 
 CI blocks moderate or higher findings in production dependencies and high or critical findings across the full dependency tree. It also runs tests, lint, formatting, build, and release metadata validation. The release workflow is manual and requires an exact version matching `manifest.json`. It builds from `main`, does not edit source files, and does not create commits.
 
-Release artifacts are `main.js`, `manifest.json`, and `styles.css`. A convenience ZIP may be attached in addition to the three required individual files.
+Obsidian downloads the three individual files. The ZIP is only for manual installation. For releases that provide GitHub build provenance, verify the downloaded files with the GitHub CLI. The 0.10.2 release predates this workflow change.
+
+```bash
+gh attestation verify main.js -R Eternal-HAC/video2knowledge-companion
+gh attestation verify styles.css -R Eternal-HAC/video2knowledge-companion
+```
 
 ## Attribution
 

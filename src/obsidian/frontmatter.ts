@@ -13,7 +13,7 @@ export function getSourceUrlFromFrontmatter(
 	if (!frontmatter || typeof frontmatter !== "object") return null;
 
 	for (const key of FRONTMATTER_SOURCE_KEYS) {
-		const value = frontmatter[key];
+		const value: unknown = frontmatter[key];
 		if (typeof value === "string" && value.trim().length > 0) {
 			return value.trim();
 		}

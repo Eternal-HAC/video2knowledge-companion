@@ -1,6 +1,6 @@
 {
 	"name": "video-to-knowledge-companion",
-	"version": "0.10.2",
+	"version": "0.10.3",
 	"description": "Capture video transcripts and connect notes to a local Video2Knowledge service.",
 	"main": "main.js",
 	"repository": {
@@ -34,7 +34,6 @@
 		"@eslint/js": "^10.0.1",
 		"@types/jest": "^30.0.0",
 		"@types/node": "^25.6.0",
-		"builtin-modules": "^5.1.0",
 		"esbuild": "^0.28.0",
 		"eslint": "^10.2.1",
 		"jest": "^30.3.0",

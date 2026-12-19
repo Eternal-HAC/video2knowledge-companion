@@ -166,8 +166,8 @@ export class InsertTranscriptCommand {
 				"YouTube URL",
 				{ path: targetFile.path, action: "captions", replace },
 			);
-			const userUrl = await new Promise<string>((resolve, reject) => {
-				prompt.openAndGetValue(resolve, reject);
+			const userUrl = await new Promise<string>((resolve) => {
+				prompt.openAndGetValue(resolve, () => resolve(""));
 			});
 			return userUrl.trim() || null;
 		} catch {

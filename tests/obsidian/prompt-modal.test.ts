@@ -68,7 +68,7 @@ async function openPrompt(
 	);
 	const resolve = jest.fn(),
 		reject = jest.fn();
-	await modal.openAndGetValue(resolve, reject);
+	expect(modal.openAndGetValue(resolve, reject)).toBeUndefined();
 	return { resolve, reject };
 }
 const enter = { key: "Enter", preventDefault: jest.fn() };

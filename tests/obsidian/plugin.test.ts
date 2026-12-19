@@ -400,6 +400,48 @@ describe("restored transcript sidebars", () => {
 });
 
 describe("YTranscriptPlugin lifecycle", () => {
+	it("whitelists persisted settings and fails closed on a malformed address", async () => {
+		const { plugin } = makePlugin();
+		plugin.mockData = {
+			timestampMod: "2",
+			lang: {},
+			country: 9,
+			asrWhisperModel: null,
+			asrUseGpu: "false",
+			asrPreferSubtitles: 0,
+			openLocation: "elsewhere",
+			video2KnowledgeBaseUrl: [],
+			unknownField: "untrusted",
+		};
+		await plugin.loadSettings();
+		await plugin.saveSettings();
+		expect(plugin.savedData).toEqual({
+			...DEFAULT_SETTINGS,
+			timestampMod: 2,
+			video2KnowledgeBaseUrl: "",
+		});
+	});
+
+	it("handles a synchronous prompt opening failure without starting a request", async () => {
+		const { plugin } = makePlugin();
+		await plugin.onload();
+		const prompt = jest
+			.spyOn(PromptModal.prototype, "openAndGetValue")
+			.mockImplementation(() => {
+				throw new Error("sensitive");
+			});
+		try {
+			const command = plugin.commands.find(
+				(entry) => entry.id === "transcript-from-prompt",
+			)!;
+			expect((command.callback as () => void)()).toBeUndefined();
+			await new Promise<void>((resolve) => setImmediate(resolve));
+			expect(notices()).toEqual(["Could not open the transcript panel."]);
+			expect(requestUrl).not.toHaveBeenCalled();
+		} finally {
+			prompt.mockRestore();
+		}
+	});
 	it("prevents duplicate local submissions across commands and releases the note on failure", async () => {
 		const { plugin } = makePlugin();
 		await plugin.onload();
@@ -620,7 +662,7 @@ describe("YTranscriptPlugin lifecycle", () => {
 		await plugin.onload();
 		const prompt = jest
 			.spyOn(PromptModal.prototype, "openAndGetValue")
-			.mockImplementation(async (resolve) => {
+			.mockImplementation((resolve) => {
 				plugin.onunload();
 				resolve("https://youtu.be/dQw4w9WgXcQ");
 			});
@@ -629,7 +671,8 @@ describe("YTranscriptPlugin lifecycle", () => {
 			const command = plugin.commands.find(
 				(entry) => entry.id === "transcript-from-prompt",
 			)!;
-			await (command.callback as () => Promise<void>)();
+			expect((command.callback as () => void)()).toBeUndefined();
+			await new Promise<void>((resolve) => setImmediate(resolve));
 			expect(prompt).toHaveBeenCalledTimes(1);
 			expect(open).not.toHaveBeenCalled();
 		} finally {
@@ -665,6 +708,67 @@ describe("YTranscriptPlugin lifecycle", () => {
 });
 
 describe("YTranscriptSettingTab", () => {
+	it.each([true, false])(
+		"indexes settings without requests or DOM work on desktop=%s",
+		async (desktop) => {
+			const platform = jest.replaceProperty(
+				Platform,
+				"isDesktopApp",
+				desktop,
+			);
+			try {
+				const { app, plugin } = makePlugin();
+				await plugin.loadSettings();
+				const tab = new YTranscriptSettingTab(app, plugin);
+				const groups = tab.getSettingDefinitions();
+				expect(groups.map((group) => group.heading)).toEqual(
+					desktop
+						? ["YouTube captions", "Local service (optional)"]
+						: ["YouTube captions"],
+				);
+				expect(settings()).toHaveLength(0);
+				const names = groups.flatMap((group) =>
+					group.items.map((item) => item.name),
+				);
+				tab.display();
+				expect(names).toEqual(
+					settings()
+						.map((row) => row.name)
+						.filter(
+							(name) =>
+								!groups.some((group) => group.heading === name),
+						),
+				);
+				expect(requestUrl).not.toHaveBeenCalled();
+			} finally {
+				platform.restore();
+			}
+		},
+	);
+	it("renders a searchable connection row independently, cancels it on disposal and reuses saved address", async () => {
+		const { app, plugin } = makePlugin();
+		await plugin.loadSettings();
+		const tab = new YTranscriptSettingTab(app, plugin);
+		plugin.settings.video2KnowledgeBaseUrl = "http://localhost:8038";
+		const local = tab.getSettingDefinitions()[1];
+		const row = new Setting(tab.containerEl);
+		const dispose = local.items
+			.find((item) => item.name === "Test local service")!
+			.render(row);
+		jest.mocked(requestUrl).mockImplementationOnce(
+			() => new Promise(() => {}) as never,
+		);
+		const run = settings()[0].button!.onClickHandler!();
+		expect(requestUrl).toHaveBeenCalledWith(
+			expect.objectContaining({
+				url: "http://localhost:8038/api/health",
+			}),
+		);
+		dispose?.();
+		await run;
+		expect(notices()).toEqual([]);
+	});
+
 	it("guides setup without requests and keeps a useful failure inline", async () => {
 		const { app, plugin } = makePlugin();
 		await plugin.loadSettings();

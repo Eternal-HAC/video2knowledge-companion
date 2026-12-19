@@ -1,5 +1,7 @@
 import { App, ButtonComponent, Modal, TextComponent } from "obsidian";
 
+import { isImeKey } from "../ime";
+
 interface NoteAction {
 	path: string;
 	action: "captions" | "transcription" | "summary";
@@ -103,8 +105,7 @@ export class PromptModal extends Modal {
 	private enterCallback(evt: KeyboardEvent) {
 		if (
 			evt.key === "Enter" &&
-			!evt.isComposing &&
-			evt.keyCode !== 229 &&
+			!isImeKey(evt) &&
 			!evt.repeat &&
 			!evt.defaultPrevented
 		) {
@@ -120,10 +121,10 @@ export class PromptModal extends Modal {
 		this.close();
 	}
 
-	async openAndGetValue(
+	openAndGetValue(
 		resolve: (value: string) => void,
 		reject: () => void,
-	): Promise<void> {
+	): void {
 		this.resolve = resolve;
 		this.reject = reject;
 		this.open();

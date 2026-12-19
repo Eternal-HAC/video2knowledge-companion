@@ -2,6 +2,27 @@
 
 ## 当前阶段
 
+### 2026-12-20 0.10.3 发布前验收通过
+
+- 对照[社区整改表](docs/community/0.10.2-remediation.csv)完成修复。0.10.3 候选包的 25 套 679 项测试、lint、格式、构建、发行校验和差异检查均通过。保留最低 Obsidian 版本 1.7.2。
+- Windows 上用独立配置和隔离 Vault 启动 Obsidian 1.15.0。备份后保留并停用旧 ID 0.10.0，仅启用新 ID 的候选包，重新配置测试地址和快捷键。旧版文件哈希未变。设置搜索定位 Test local service，连接测试通过。
+- 首次服务不可达时笔记未变。切换到主机 loopback 模拟服务后，摘要一次提交、两次读取，仅摘要区更新。转录停止等待后收到迟到响应，原笔记未变。分离窗口转录成功，主窗口同步，冷启动重跑后笔记 SHA-256 一致。
+- 实机使用本地候选包和模拟服务。直连字幕确认窗测试到取消为止。未使用真实视频提供方、付费模型或私人 Vault。客户端目录自动安装、真实中文输入法选词与正式发布后的社区复扫分别跟进。
+
+### 2026-12-19 社区反馈已逐项复核，修正版仅在本地
+
+- 本地 main 已从 0835ceb 快进到远端 5e0d839。七份未提交记录在同步前已备份，同步后逐一验过哈希。原始收录记录与评分卡内容保持不变。
+- [逐项处理表](docs/community/0.10.2-remediation.csv)与[复核说明](docs/community/0.10.2-remediation.md)对应原 101 个编号。95 条警告均有本地修正。两项构建证明已配置待签发。两处输入法兼容、手动 ZIP 和剪贴板功能有意保留。README 已更新收录、安装、迁移与隐私说明，另补贡献指南。
+- 新增 lint 规则复现原版 72 条命中，工作区为 0。25 套 679 项测试、lint、格式、构建和发行元数据检查通过。工作区构建的模拟服务验收通过，摘要只提交一次，取消后迟到转录未写入。未升级版本，未发布。官网仍为原 0.10.2，客户端实测、GitHub 签发、社区复扫待完成。
+
+### 2026-12-19 社区已上架，公开版本 0.10.2
+
+- 在 [Obsidian Community](https://community.obsidian.md/plugins/video-to-knowledge-companion) 搜索 Video2Knowledge 已命中目标插件，公开页面提供 Add to Obsidian。当前 ID 为 `video-to-knowledge-companion`，最低版本为 Obsidian 1.7.2。下方未受理、未获回复等记录仅代表当日状态。
+- 原作者已于 12 月 17 日[公开同意独立收录](https://github.com/lstrzepek/obsidian-yt-transcript/issues/93#issuecomment-7799496394)。[PR #1](https://github.com/Eternal-HAC/video2knowledge-companion/pull/1) 完成 ID 变更，[PR #2](https://github.com/Eternal-HAC/video2knowledge-companion/pull/2) 修正设置标题、状态栏样式及兼容版本。两次均已合并并发布。
+- 对 [0.10.2](https://github.com/Eternal-HAC/video2knowledge-companion/releases/tag/0.10.2) 对应提交 `5e0d839` 独立复验，647 项测试、lint、格式、构建和发行校验通过。四项下载摘要与 GitHub 一致，ZIP、独立文件和本地构建三方一致。
+- [问题记录与提交证据](docs/community/0.10.2-review.md) 包括历史阻塞和五次失败 CI 的修复链。[评分卡逐项清单](docs/community/0.10.2-scorecard.csv) 保存了 95 条警告和 6 条其他发现，未当作已解决。公开页显示 Health Excellent、Review Caution。
+- 仍待核对目录贡献署名、开发者后台历史记录、客户端目录安装和旧 ID 升级。复核时官网仍展示 README 中过时的未收录文案。Web Clipper 暂缓。
+
 ### 2026-12-17 [0.10.0 发行版](https://github.com/Eternal-HAC/video2knowledge-companion/releases/tag/0.10.0)
 
 本版改进本地任务进度提示、停止等待和失败重读倒计时。最低 Obsidian 版本保持 0.16.0。

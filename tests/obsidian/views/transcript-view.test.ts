@@ -48,6 +48,12 @@ class ViewElement {
 		const href = this.href ? ` href="${this.href}"` : "";
 		return `<${this.tag}${href}>${this.textContent}</${this.tag}>`;
 	}
+	createDiv(options: Parameters<ViewElement["createEl"]>[1]) {
+		return this.createEl("div", options);
+	}
+	createSpan(options: Parameters<ViewElement["createEl"]>[1]) {
+		return this.createEl("span", options);
+	}
 	createEl(
 		tag: string,
 		options: {
@@ -165,11 +171,11 @@ async function openView(url: string) {
 	content = new ViewElement();
 	view.contentEl = content as unknown as HTMLElement;
 	await view.onOpen();
-	await loadVideo(url, ["Alpha one", "Other two", "ALPHA three"]);
+	loadVideo(url, ["Alpha one", "Other two", "ALPHA three"]);
 }
 
-async function loadVideo(url: string, lines: string[]) {
-	await view.setEphemeralState({
+function loadVideo(url: string, lines: string[]) {
+	const result = view.setEphemeralState({
 		url,
 		transcript: {
 			title: "Example",
@@ -180,6 +186,7 @@ async function loadVideo(url: string, lines: string[]) {
 			})),
 		},
 	});
+	expect(result).toBeUndefined();
 }
 
 afterEach(() => {
@@ -293,7 +300,7 @@ describe("match navigation", () => {
 	});
 
 	it("filters only after composition ends and ignores duplicate input events", async () => {
-		await loadVideo(url, ["字幕一", "文字", "字幕二"]);
+		loadVideo(url, ["字幕一", "文字", "字幕二"]);
 		const input = control("search-input");
 		search("字");
 		input.emit("compositionstart");
@@ -319,11 +326,11 @@ describe("match navigation", () => {
 		expectCurrent(0);
 		search("alpha");
 		pressKey();
-		await changeInterval("2");
+		changeInterval("2");
 		expectCurrent(0);
 		expect(quotes()).toEqual(["Alpha one Other two ", "ALPHA three "]);
 		pressKey();
-		await changeInterval("3");
+		changeInterval("3");
 		expectCurrent(0);
 		pressKey({ shiftKey: true });
 		expectCurrent(0);
@@ -370,13 +377,13 @@ describe("match navigation", () => {
 		search("alpha");
 		pressKey();
 		const oldInput = control("search-input");
-		await loadVideo(url, []);
+		loadVideo(url, []);
 		expect(control("empty").textContent).toBe(
 			"No transcript found for this video.",
 		);
 		expect(content.find("yt-transcript__search-input")).toBeUndefined();
 		const nextUrl = "https://youtu.be/zyxwvutsrqp";
-		await loadVideo(nextUrl, ["Next video", "Next line"]);
+		loadVideo(nextUrl, ["Next video", "Next line"]);
 		oldInput.value = "other";
 		oldInput.emit("input");
 		expect(control("search-input").value).toBe("");
@@ -531,11 +538,20 @@ describe.each([
 });
 
 describe("timestamp interval", () => {
+	it("returns void to DOM listeners and reports a rejected save without details", async () => {
+		saveSettings.mockRejectedValueOnce(new Error("private settings"));
+		expect(changeInterval("3")).toBeUndefined();
+		await Promise.resolve();
+		expect(Notice).toHaveBeenCalledWith(
+			"Could not save Video2Knowledge settings.",
+		);
+	});
+
 	it.each(["", "0", "-1", "2.5", "4x", "1e2"])(
 		"restores the last valid value for %p without saving",
 		async (value) => {
-			await changeInterval("3");
-			await changeInterval(value);
+			changeInterval("3");
+			changeInterval(value);
 			expect(control("interval-input").value).toBe("3");
 			expect(settings.timestampMod).toBe(3);
 			expect(saveSettings).toHaveBeenCalledTimes(1);
@@ -544,7 +560,7 @@ describe("timestamp interval", () => {
 	);
 
 	it("searches, copies and clears the search using the changed interval", async () => {
-		await changeInterval("2");
+		changeInterval("2");
 		search("OTHER");
 		expect(quotes()).toEqual(["Alpha one Other two "]);
 		control("copy-all").emit("click");
@@ -557,10 +573,10 @@ describe("timestamp interval", () => {
 		const pending = deferred();
 		saveSettings.mockReturnValueOnce(pending.promise);
 		search("other");
-		const saving = changeInterval("2");
+		changeInterval("2");
 		expect(quotes()).toEqual(["Alpha one Other two "]);
 		pending.resolve();
-		await saving;
+		await pending.promise;
 	});
 
 	it("keeps the latest interval and search when saves finish out of order", async () => {
@@ -569,13 +585,13 @@ describe("timestamp interval", () => {
 		saveSettings
 			.mockReturnValueOnce(slow.promise)
 			.mockReturnValueOnce(fast.promise);
-		const earlier = changeInterval("2");
-		const latest = changeInterval("3");
+		changeInterval("2");
+		changeInterval("3");
 		search("three");
 		fast.resolve();
-		await latest;
+		await fast.promise;
 		slow.resolve();
-		await earlier;
+		await slow.promise;
 		expect(control("interval-input").value).toBe("3");
 		expect(settings.timestampMod).toBe(3);
 		expect(quotes()).toEqual(["Alpha one Other two ALPHA three "]);

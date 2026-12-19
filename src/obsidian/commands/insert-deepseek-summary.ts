@@ -415,8 +415,8 @@ export class InsertDeepSeekSummaryCommand {
 				"Video URL",
 				{ path: targetFile.path, action: "summary", replace },
 			);
-			const userUrl = await new Promise<string>((resolve, reject) => {
-				prompt.openAndGetValue(resolve, reject);
+			const userUrl = await new Promise<string>((resolve) => {
+				prompt.openAndGetValue(resolve, () => resolve(""));
 			});
 			return userUrl.trim() || null;
 		} catch {

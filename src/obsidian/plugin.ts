@@ -7,10 +7,13 @@ import {
 	Plugin,
 	PluginSettingTab,
 	Setting,
+	type SettingDefinitionBase,
+	type TextComponent,
 	type TFile,
 	type WorkspaceLeaf,
 } from "obsidian";
 
+import { isRecord } from "src/is-record";
 import type { TranscriptResponse } from "src/transcript/types";
 import { fetchTranscript } from "src/youtube/fetch";
 import type { TranscriptConfig } from "src/youtube/types";
@@ -179,21 +182,21 @@ export default class YTranscriptPlugin extends Plugin {
 			name: "Get YouTube transcript from selected url",
 			editorCallback: (editor: Editor) => {
 				const url = getSelectedText(editor).trim();
-				this.openView(url);
+				this.openView(url).catch(() => {
+					if (generation === this.generation)
+						new Notice("Could not open the transcript panel.");
+				});
 			},
 		});
 
 		this.addCommand({
 			id: "transcript-from-prompt",
 			name: "Get YouTube transcript from url prompt",
-			callback: async () => {
-				const prompt = new PromptModal(this.app);
-				const url = await new Promise<string>((resolve) =>
-					prompt.openAndGetValue(resolve, () => resolve("")),
-				);
-				if (url && generation === this.generation) {
-					await this.openView(url);
-				}
+			callback: () => {
+				this.openFromPrompt(generation).catch(() => {
+					if (generation === this.generation)
+						new Notice("Could not open the transcript panel.");
+				});
 			},
 		});
 
@@ -233,6 +236,14 @@ export default class YTranscriptPlugin extends Plugin {
 
 		this.settingsTab = new YTranscriptSettingTab(this.app, this);
 		this.addSettingTab(this.settingsTab);
+	}
+
+	private async openFromPrompt(generation: number): Promise<void> {
+		const prompt = new PromptModal(this.app);
+		const url = await new Promise<string>((resolve) => {
+			prompt.openAndGetValue(resolve, () => resolve(""));
+		});
+		if (url && generation === this.generation) await this.openView(url);
 	}
 
 	async getTranscript(
@@ -345,17 +356,52 @@ export default class YTranscriptPlugin extends Plugin {
 	}
 
 	async loadSettings() {
-		this.settings = Object.assign(
-			{},
-			DEFAULT_SETTINGS,
-			await this.loadData(),
-		);
-		this.settings.timestampMod =
-			parseTimestampInterval(this.settings.timestampMod) ??
-			DEFAULT_SETTINGS.timestampMod;
-		this.settings.video2KnowledgeBaseUrl = savedServiceAddress(
-			this.settings.video2KnowledgeBaseUrl,
-		);
+		const data: unknown = await this.loadData();
+		const saved = isRecord(data) ? data : {};
+		const {
+			lang,
+			country,
+			openLocation,
+			video2KnowledgeBaseUrl,
+			asrWhisperModel,
+			asrPreferSubtitles,
+			asrUseGpu,
+		} = saved;
+		this.settings = {
+			timestampMod:
+				parseTimestampInterval(saved.timestampMod) ??
+				DEFAULT_SETTINGS.timestampMod,
+			lang: typeof lang === "string" ? lang : DEFAULT_SETTINGS.lang,
+			country:
+				typeof country === "string"
+					? country
+					: DEFAULT_SETTINGS.country,
+			openLocation:
+				openLocation === "left-sidebar" ||
+				openLocation === "right-sidebar" ||
+				openLocation === "tab" ||
+				openLocation === "split"
+					? openLocation
+					: DEFAULT_SETTINGS.openLocation,
+			video2KnowledgeBaseUrl:
+				video2KnowledgeBaseUrl === undefined
+					? DEFAULT_SETTINGS.video2KnowledgeBaseUrl
+					: typeof video2KnowledgeBaseUrl === "string"
+						? savedServiceAddress(video2KnowledgeBaseUrl)
+						: "",
+			asrWhisperModel:
+				typeof asrWhisperModel === "string"
+					? normalizeAsrWhisperModel(asrWhisperModel)
+					: DEFAULT_SETTINGS.asrWhisperModel,
+			asrPreferSubtitles:
+				typeof asrPreferSubtitles === "boolean"
+					? asrPreferSubtitles
+					: DEFAULT_SETTINGS.asrPreferSubtitles,
+			asrUseGpu:
+				typeof asrUseGpu === "boolean"
+					? asrUseGpu
+					: DEFAULT_SETTINGS.asrUseGpu,
+		};
 	}
 
 	saveSettings(): Promise<void> {
@@ -368,6 +414,25 @@ export default class YTranscriptPlugin extends Plugin {
 		return this.pendingSave;
 	}
 }
+
+interface SettingsGroup {
+	type: "group";
+	heading: string;
+	help: string[];
+	items: (Pick<SettingDefinitionBase, "name" | "aliases"> & {
+		desc: string;
+		render: (row: Setting) => void | (() => void);
+	})[];
+}
+
+const captionsHelp =
+	"Open a note, run Insert YouTube transcript from the command palette and confirm a public YouTube link. No local service is required.";
+const serviceHelp =
+	"For Bilibili or speech recognition, start Video2Knowledge on this computer, enter its address below and test the connection. Then run Insert video transcript using local service.";
+const summaryHelp =
+	"DeepSeek summaries send transcript text to DeepSeek and may incur charges. Configure the account in the local service only.";
+const checkHelp =
+	"Check the service identity and version without starting a task.";
 
 export class YTranscriptSettingTab extends PluginSettingTab {
 	plugin: YTranscriptPlugin;
@@ -383,198 +448,259 @@ export class YTranscriptSettingTab extends PluginSettingTab {
 		this.stopCheck = undefined;
 	}
 
+	// Hosts before 1.13 render the same controls through display().
 	display(): void {
 		this.hide();
 		const { containerEl } = this;
 		containerEl.empty();
-		new Setting(containerEl).setName("YouTube captions").setHeading();
-		containerEl.createEl("p", {
-			text: "Open a note, run Insert YouTube transcript from the command palette and confirm a public YouTube link. No local service is required.",
-		});
+		for (const group of this.settingGroups()) {
+			new Setting(containerEl).setName(group.heading).setHeading();
+			for (const text of group.help) containerEl.createEl("p", { text });
+			for (const item of group.items) {
+				const row = new Setting(containerEl).setName(item.name);
+				if (item.desc) row.setDesc(item.desc);
+				item.render(row);
+			}
+		}
+	}
 
-		new Setting(containerEl)
-			.setName("Timestamp interval")
-			.setDesc("Lines per timestamp. Use 1 to timestamp every line.")
-			.addText((text) => {
-				text.setValue(String(this.plugin.settings.timestampMod));
-				text.inputEl.inputMode = "numeric";
-				text.inputEl.addEventListener("change", async () => {
-					const interval = parseTimestampInterval(text.inputEl.value);
-					const previous = this.plugin.settings.timestampMod;
-					text.setValue(String(interval ?? previous));
-					if (interval === null) {
-						new Notice(
-							"Enter a positive whole number for the timestamp interval.",
-						);
-						return;
-					}
-					if (interval === previous) return;
-					this.plugin.settings.timestampMod = interval;
-					await this.plugin.saveSettings();
-				});
-			});
+	getSettingDefinitions(): SettingsGroup[] {
+		const groups = this.settingGroups();
+		for (const { items, help } of groups) {
+			const first = items[0];
+			first.desc = [first.desc, ...help].join(" ");
+		}
+		return groups;
+	}
 
-		new Setting(containerEl)
-			.setName("Language")
-			.setDesc("Preferred transcript language")
-			.addText((text) =>
-				text
-					.setValue(this.plugin.settings.lang)
-					.onChange(async (value) => {
-						this.plugin.settings.lang = value;
-						await this.plugin.saveSettings();
-					}),
-			);
-
-		new Setting(containerEl)
-			.setName("Country")
-			.setDesc("Preferred transcript country code")
-			.addText((text) =>
-				text
-					.setValue(this.plugin.settings.country)
-					.onChange(async (value) => {
-						this.plugin.settings.country = value;
-						await this.plugin.saveSettings();
-					}),
-			);
-
-		new Setting(containerEl)
-			.setName("Open transcript in")
-			.setDesc("Where to open the transcript view")
-			.addDropdown((dropdown) =>
-				dropdown
-					.addOptions({
-						"right-sidebar": "Right sidebar",
-						"left-sidebar": "Left sidebar",
-						tab: "New tab",
-						split: "Split (right)",
-					})
-					.setValue(this.plugin.settings.openLocation)
-					.onChange(async (value) => {
-						this.plugin.settings.openLocation =
-							value as OpenLocation;
-						await this.plugin.saveSettings();
-					}),
-			);
-
-		if (!Platform.isDesktopApp) return;
-
-		new Setting(containerEl)
-			.setName("Local service (optional)")
-			.setHeading();
-		containerEl.createEl("p", {
-			text: "For Bilibili or speech recognition, start Video2Knowledge on this computer, enter its address below and test the connection. Then run Insert video transcript using local service.",
-		});
-		containerEl.createEl("p", {
-			text: "DeepSeek summaries send transcript text to DeepSeek and may incur charges. Configure the account in the local service only.",
-		});
-		const initial =
-			"Check the service identity and version without starting a task.";
-		let checkButton: ButtonComponent;
-		new Setting(containerEl)
-			.setName("Local ASR service URL")
-			.setDesc(
-				"Loopback URL of the local Video2Knowledge service, for example http://127.0.0.1:8000.",
-			)
-			.addText((text) =>
-				text
-					.setValue(this.plugin.settings.video2KnowledgeBaseUrl)
-					.onChange(async (value) => {
-						this.stopCheck?.();
-						this.stopCheck = undefined;
-						checkButton.setDisabled(false);
-						const address = savedServiceAddress(value);
-						check.setDesc(
-							address ? initial : connectionAdvice["invalid-url"],
-						);
-						this.plugin.settings.video2KnowledgeBaseUrl = address;
-						await this.plugin.saveSettings();
-					}),
-			);
-
-		const check = new Setting(containerEl)
-			.setName("Test local service")
-			.setDesc(initial)
-			.addButton((button) => {
-				checkButton = button;
-				button.setButtonText("Test connection").onClick(async () => {
-					if (this.stopCheck) return;
-					const baseUrl = this.plugin.settings.video2KnowledgeBaseUrl;
-					button.setDisabled(true);
-					check.setDesc("Checking local service…");
-					let stop!: () => void;
-					let timer!: ReturnType<typeof setTimeout>;
-					const deadline = new Promise<"timeout" | "cancelled">(
-						(resolve) => {
-							timer = setTimeout(() => resolve("timeout"), 8000);
-							stop = () => resolve("cancelled");
+	private settingGroups(): SettingsGroup[] {
+		const settings = this.plugin.settings;
+		const groups: SettingsGroup[] = [
+			{
+				type: "group",
+				heading: "YouTube captions",
+				help: [captionsHelp],
+				items: [
+					{
+						name: "Timestamp interval",
+						desc: "Lines per timestamp. Use 1 to timestamp every line.",
+						render: (row) => {
+							row.addText((text) => this.renderInterval(text));
 						},
-					);
-					this.stopCheck = stop;
-					const result = await Promise.race([
-						checkLocalServiceConnection(
-							baseUrl,
-							obsidianVideo2KnowledgeTransport,
-						),
-						deadline,
-					]);
-					clearTimeout(timer);
-					if (this.stopCheck !== stop || result === "cancelled")
-						return;
-					this.stopCheck = undefined;
-					button.setDisabled(false);
-					const message =
-						result === "timeout"
-							? "Connection check timed out."
-							: formatLocalServiceConnectionResult(result);
-					const advice =
-						result === "timeout"
-							? "Check the service and port, then test again."
-							: connectionAdvice[result.kind];
-					check.setDesc(message + " " + advice);
-					new Notice(message);
-				});
-			});
+					},
+					{
+						name: "Language",
+						desc: "Preferred transcript language",
+						render: (row) => {
+							row.addText((text) =>
+								text
+									.setValue(settings.lang)
+									.onChange((value) => {
+										settings.lang = value;
+										return this.plugin.saveSettings();
+									}),
+							);
+						},
+					},
+					{
+						name: "Country",
+						desc: "Preferred transcript country code",
+						render: (row) => {
+							row.addText((text) =>
+								text
+									.setValue(settings.country)
+									.onChange((value) => {
+										settings.country = value;
+										return this.plugin.saveSettings();
+									}),
+							);
+						},
+					},
+					{
+						name: "Open transcript in",
+						desc: "Where to open the transcript view",
+						render: (row) => {
+							row.addDropdown((dropdown) =>
+								dropdown
+									.addOptions({
+										"right-sidebar": "Right sidebar",
+										"left-sidebar": "Left sidebar",
+										tab: "New tab",
+										split: "Split (right)",
+									})
+									.setValue(settings.openLocation)
+									.onChange((value) => {
+										settings.openLocation =
+											value as OpenLocation;
+										return this.plugin.saveSettings();
+									}),
+							);
+						},
+					},
+				],
+			},
+		];
+		if (!Platform.isDesktopApp) return groups;
+		// Search can render just one row, or re-create rows in a different order.
+		let check: Setting | undefined;
+		let checkButton: ButtonComponent | undefined;
+		groups.push({
+			type: "group",
+			heading: "Local service (optional)",
+			help: [serviceHelp, summaryHelp],
+			items: [
+				{
+					name: "Local ASR service URL",
+					desc: "Loopback URL of the local Video2Knowledge service, for example http://127.0.0.1:8000.",
+					aliases: ["Bilibili", "DeepSeek", "Video2Knowledge"],
+					render: (row) => {
+						row.addText((text) =>
+							text
+								.setValue(settings.video2KnowledgeBaseUrl)
+								.onChange((value) => {
+									this.hide();
+									checkButton?.setDisabled(false);
+									const address = savedServiceAddress(value);
+									check?.setDesc(
+										address
+											? checkHelp
+											: connectionAdvice["invalid-url"],
+									);
+									settings.video2KnowledgeBaseUrl = address;
+									return this.plugin.saveSettings();
+								}),
+						);
+					},
+				},
+				{
+					name: "Test local service",
+					desc: checkHelp,
+					render: (row) => {
+						check = row;
+						row.addButton((button) => {
+							checkButton = button;
+							button
+								.setButtonText("Test connection")
+								.onClick(() =>
+									this.checkConnection(row, button),
+								);
+						});
+						return () => {
+							if (check !== row) return;
+							this.hide();
+							check = undefined;
+							checkButton = undefined;
+						};
+					},
+				},
+				{
+					name: "Local ASR model",
+					desc: "Whisper model for local transcription. Leave empty to use base.",
+					render: (row) => {
+						row.addText((text) =>
+							text
+								.setValue(settings.asrWhisperModel)
+								.onChange((value) => {
+									settings.asrWhisperModel =
+										normalizeAsrWhisperModel(value);
+									return this.plugin.saveSettings();
+								}),
+						);
+					},
+				},
+				{
+					name: "Prefer platform subtitles",
+					desc: "Use the platform transcript first and transcribe locally only when none is available.",
+					render: (row) => {
+						row.addToggle((toggle) =>
+							toggle
+								.setValue(settings.asrPreferSubtitles)
+								.onChange((value) => {
+									settings.asrPreferSubtitles = value;
+									return this.plugin.saveSettings();
+								}),
+						);
+					},
+				},
+				{
+					name: "Use GPU",
+					desc: "Use the local NVIDIA GPU for local transcription.",
+					render: (row) => {
+						row.addToggle((toggle) =>
+							toggle
+								.setValue(settings.asrUseGpu)
+								.onChange((value) => {
+									settings.asrUseGpu = value;
+									return this.plugin.saveSettings();
+								}),
+						);
+					},
+				},
+			],
+		});
+		return groups;
+	}
 
-		new Setting(containerEl)
-			.setName("Local ASR model")
-			.setDesc(
-				"Whisper model for local transcription; leave empty to use base.",
-			)
-			.addText((text) =>
-				text
-					.setValue(this.plugin.settings.asrWhisperModel)
-					.onChange(async (value) => {
-						this.plugin.settings.asrWhisperModel =
-							normalizeAsrWhisperModel(value);
-						await this.plugin.saveSettings();
-					}),
-			);
+	private renderInterval(text: TextComponent): void {
+		const { settings } = this.plugin;
+		text.setValue(String(settings.timestampMod));
+		text.inputEl.inputMode = "numeric";
+		text.inputEl.addEventListener("change", () => {
+			const interval = parseTimestampInterval(text.inputEl.value);
+			const previous = settings.timestampMod;
+			text.setValue(String(interval ?? previous));
+			if (interval === null) {
+				new Notice(
+					"Enter a positive whole number for the timestamp interval.",
+				);
+				return;
+			}
+			if (interval === previous) return;
+			settings.timestampMod = interval;
+			void this.plugin.saveSettings();
+		});
+	}
 
-		new Setting(containerEl)
-			.setName("Prefer platform subtitles")
-			.setDesc(
-				"Use the platform transcript first and transcribe locally only when none is available.",
-			)
-			.addToggle((toggle) =>
-				toggle
-					.setValue(this.plugin.settings.asrPreferSubtitles)
-					.onChange(async (value) => {
-						this.plugin.settings.asrPreferSubtitles = value;
-						await this.plugin.saveSettings();
-					}),
-			);
-
-		new Setting(containerEl)
-			.setName("Use GPU")
-			.setDesc("Use the local NVIDIA GPU for local transcription.")
-			.addToggle((toggle) =>
-				toggle
-					.setValue(this.plugin.settings.asrUseGpu)
-					.onChange(async (value) => {
-						this.plugin.settings.asrUseGpu = value;
-						await this.plugin.saveSettings();
-					}),
-			);
+	private async checkConnection(
+		row: Setting,
+		button: ButtonComponent,
+	): Promise<void> {
+		if (this.stopCheck) return;
+		const baseUrl = this.plugin.settings.video2KnowledgeBaseUrl;
+		button.setDisabled(true);
+		row.setDesc("Checking local service…");
+		let stop!: () => void;
+		let timer!: number;
+		const deadline = new Promise<"timeout" | "cancelled">((resolve) => {
+			timer = window.setTimeout(() => resolve("timeout"), 8000);
+			stop = () => resolve("cancelled");
+		});
+		this.stopCheck = stop;
+		try {
+			const result = await Promise.race([
+				checkLocalServiceConnection(
+					baseUrl,
+					obsidianVideo2KnowledgeTransport,
+				),
+				deadline,
+			]);
+			if (this.stopCheck !== stop || result === "cancelled") return;
+			const message =
+				result === "timeout"
+					? "Connection check timed out."
+					: formatLocalServiceConnectionResult(result);
+			const advice =
+				result === "timeout"
+					? "Check the service and port, then test again."
+					: connectionAdvice[result.kind];
+			row.setDesc(message + " " + advice);
+			new Notice(message);
+		} finally {
+			window.clearTimeout(timer);
+			if (this.stopCheck === stop) {
+				this.stopCheck = undefined;
+				button.setDisabled(false);
+			}
+		}
 	}
 }

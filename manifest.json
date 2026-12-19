@@ -1,7 +1,7 @@
 {
     "id": "video-to-knowledge-companion",
 	"name": "Video2Knowledge Companion",
-    "version": "0.10.2",
+    "version": "0.10.3",
 	"minAppVersion": "1.7.2",
 	"description": "Capture YouTube transcripts and use a local Video2Knowledge service for transcription and summaries.",
 	"author": "Eternal-HAC",

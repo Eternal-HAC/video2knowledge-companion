@@ -6,6 +6,7 @@ import type { TranscriptBlock, TranscriptResponse } from "src/transcript/types";
 import { buildTimestampUrl } from "src/youtube/url";
 
 import { highlightText } from "../highlight";
+import { isImeKey } from "../ime";
 import type YTranscriptPlugin from "../plugin";
 import { parseTimestampInterval } from "../timestamp-interval";
 
@@ -60,39 +61,39 @@ export class TranscriptView extends ItemView {
 		});
 	}
 
-	async setEphemeralState(state: {
+	setEphemeralState(state: {
 		url?: string;
 		transcript?: TranscriptResponse;
-	}): Promise<void> {
+	}): void {
 		const { url, transcript } = state;
 		if (!url || !transcript) return;
 
 		this.videoTitle = transcript.title;
 		this.contentEl.empty();
-		const readerEl = this.contentEl.createEl("div", {
+		const readerEl = this.contentEl.createDiv({
 			cls: "yt-transcript__reader",
 		});
-		const headerEl = readerEl.createEl("div", {
+		const headerEl = readerEl.createDiv({
 			cls: "yt-transcript__header",
 		});
-		headerEl.createEl("div", {
+		headerEl.createDiv({
 			text: transcript.title,
 			cls: "yt-transcript__video-title",
 			attr: { title: transcript.title },
 		});
 
 		if (transcript.lines.length === 0) {
-			readerEl.createEl("div", {
+			readerEl.createDiv({
 				text: "No transcript found for this video.",
 				cls: "yt-transcript__empty",
 			});
 			return;
 		}
 
-		const actionsEl = headerEl.createEl("div", {
+		const actionsEl = headerEl.createDiv({
 			cls: "yt-transcript__actions",
 		});
-		const dataContainerEl = readerEl.createEl("div", {
+		const dataContainerEl = readerEl.createDiv({
 			cls: "yt-transcript__blocks",
 		});
 		const navigation = this.renderNavigation(headerEl, dataContainerEl);
@@ -149,10 +150,10 @@ export class TranscriptView extends ItemView {
 		onSearch: (value: string) => void,
 		move: (step: number) => boolean,
 	) {
-		const wrapperEl = parentEl.createEl("div", {
+		const wrapperEl = parentEl.createDiv({
 			cls: "yt-transcript__search",
 		});
-		const iconEl = wrapperEl.createEl("span", {
+		const iconEl = wrapperEl.createSpan({
 			cls: "yt-transcript__search-icon",
 		});
 		setIcon(iconEl, "search");
@@ -187,8 +188,7 @@ export class TranscriptView extends ItemView {
 				event.metaKey ||
 				event.altKey ||
 				composing ||
-				event.isComposing ||
-				event.keyCode === 229
+				isImeKey(event)
 			)
 				return;
 			if (move(event.shiftKey ? -1 : 1)) {
@@ -200,10 +200,10 @@ export class TranscriptView extends ItemView {
 	}
 
 	private renderNavigation(header: HTMLElement, blocks: HTMLElement) {
-		const navigation = header.createEl("div", {
+		const navigation = header.createDiv({
 			cls: "yt-transcript__navigation",
 		});
-		const status = navigation.createEl("span", {
+		const status = navigation.createSpan({
 			cls: "yt-transcript__match-count",
 			attr: {
 				role: "status",
@@ -273,7 +273,7 @@ export class TranscriptView extends ItemView {
 			cls: "yt-transcript__interval",
 			attr: { title: "Lines grouped per timestamp" },
 		});
-		wrapperEl.createEl("span", {
+		wrapperEl.createSpan({
 			text: "Every",
 			cls: "yt-transcript__interval-label",
 		});
@@ -285,7 +285,7 @@ export class TranscriptView extends ItemView {
 		input.step = "1";
 		let interval = this.plugin.settings.timestampMod;
 		input.value = String(interval);
-		input.addEventListener("change", async () => {
+		input.addEventListener("change", () => {
 			const parsed = parseTimestampInterval(input.value);
 			if (parsed === null) {
 				input.value = String(interval);
@@ -294,7 +294,9 @@ export class TranscriptView extends ItemView {
 			interval = parsed;
 			this.plugin.settings.timestampMod = parsed;
 			onChange(parsed);
-			await this.plugin.saveSettings();
+			this.plugin.saveSettings().catch(() => {
+				new Notice("Could not save Video2Knowledge settings.");
+			});
 		});
 	}
 
@@ -307,7 +309,7 @@ export class TranscriptView extends ItemView {
 				return `[${formatTimestamp(quoteTimeOffset)}](${href}) ${quote}`;
 			})
 			.join("\n");
-		return copyToClipboard(
+		void copyToClipboard(
 			text,
 			search
 				? `Copied ${blocks.length} matching blocks`
@@ -324,7 +326,7 @@ export class TranscriptView extends ItemView {
 		dataContainerEl.empty();
 
 		if (searchValue !== "" && filteredBlocks.length === 0) {
-			dataContainerEl.createEl("div", {
+			dataContainerEl.createDiv({
 				text: "Try a different search.",
 				cls: "yt-transcript__empty",
 			});
@@ -336,7 +338,7 @@ export class TranscriptView extends ItemView {
 
 		filteredBlocks.forEach((block) => {
 			const { quote, quoteTimeOffset } = block;
-			const blockContainerEl = dataContainerEl.createEl("div", {
+			const blockContainerEl = dataContainerEl.createDiv({
 				cls: "yt-transcript__transcript-block",
 			});
 			blockContainerEl.draggable = true;
@@ -349,13 +351,14 @@ export class TranscriptView extends ItemView {
 				},
 			});
 
-			const span = blockContainerEl.createEl("span", {
+			const span = blockContainerEl.createSpan({
 				text: quote,
 				title: "Click to copy",
 			});
 
-			span.addEventListener("click", () =>
-				copyToClipboard(quote, "Copied transcript block"),
+			span.addEventListener(
+				"click",
+				() => void copyToClipboard(quote, "Copied transcript block"),
 			);
 
 			if (searchValue !== "") highlightText(span, searchValue);

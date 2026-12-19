@@ -9,7 +9,7 @@ on:
                 type: string
 
 permissions:
-    contents: write
+    contents: read
 
 concurrency:
     group: release
@@ -17,6 +17,11 @@ concurrency:
 
 jobs:
     release:
+        if: github.ref == 'refs/heads/main'
+        permissions:
+            contents: write
+        outputs:
+            checksums: ${{ steps.digests.outputs.checksums }}
         runs-on: ubuntu-24.04
         timeout-minutes: 20
 
@@ -24,7 +29,7 @@ jobs:
             - name: Check out main
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
-                  ref: main
+                  ref: ${{ github.sha }}
                   persist-credentials: false
 
             - name: Set up Node.js
@@ -75,6 +80,17 @@ jobs:
                   VERSION: ${{ inputs.version }}
               run: zip -j "video-to-knowledge-companion-${VERSION}.zip" main.js manifest.json styles.css
 
+            - name: Record digests of the exact release files
+              id: digests
+              env:
+                  VERSION: ${{ inputs.version }}
+              run: |
+                  {
+                    echo 'checksums<<EOF'
+                    sha256sum main.js styles.css manifest.json "video-to-knowledge-companion-${VERSION}.zip"
+                    echo 'EOF'
+                  } >> "$GITHUB_OUTPUT"
+
             - name: Create GitHub release
               env:
                   GH_TOKEN: ${{ github.token }}
@@ -88,3 +104,25 @@ jobs:
                     --target "$GITHUB_SHA" \
                     --title "$VERSION" \
                     --generate-notes
+
+    provenance:
+        needs: release
+        runs-on: ubuntu-24.04
+        timeout-minutes: 5
+        permissions:
+            contents: read
+            id-token: write
+            attestations: write
+        steps:
+            - name: Restore release file digests
+              env:
+                  CHECKSUMS: ${{ needs.release.outputs.checksums }}
+              run: |
+                  test -n "$CHECKSUMS"
+                  printf '%s\n' "$CHECKSUMS" > SHA256SUMS
+
+            - name: Attest release files
+              uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+              with:
+                  subject-checksums: SHA256SUMS
+                  create-storage-record: false

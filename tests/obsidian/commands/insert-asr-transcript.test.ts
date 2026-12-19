@@ -430,6 +430,7 @@ describe("InsertAsrTranscriptCommand", () => {
 		const { runner, runCalls } = runnerReturning();
 		const { command } = buildCommand({ app, runner });
 		await command.execute(makeEditor("# Note"), target);
+		expect(clipboardReads).toBe(0);
 		expect(promptInitialValues).toEqual([YOUTUBE_URL]);
 		expect(getActiveFile).not.toHaveBeenCalled();
 		expect(runCalls[0].request.videoUrl).toBe(YOUTUBE_URL);
@@ -444,6 +445,7 @@ describe("InsertAsrTranscriptCommand", () => {
 			"see " + YOUTUBE_URL_A + " for details",
 		);
 		await command.execute(editor, makeTargetFile("note-a.md"));
+		expect(clipboardReads).toBe(0);
 		expect(promptInitialValues).toEqual([YOUTUBE_URL_A]);
 		expect(runCalls[0].request.videoUrl).toBe(YOUTUBE_URL_A);
 	});
@@ -457,6 +459,7 @@ describe("InsertAsrTranscriptCommand", () => {
 			makeEditor("# Note"),
 			makeTargetFile("note-a.md"),
 		);
+		expect(clipboardReads).toBe(1);
 		expect(promptInitialValues).toEqual([YOUTUBE_URL_B]);
 		expect(runCalls[0].request.videoUrl).toBe(YOUTUBE_URL_B);
 	});
@@ -480,6 +483,7 @@ describe("InsertAsrTranscriptCommand", () => {
 		const { runner, runCalls } = runnerReturning();
 		const { command } = buildCommand({ app, runner });
 		await command.execute(makeEditor("# Note"), target);
+		expect(clipboardReads).toBe(0);
 		expect(promptInitialValues).toEqual([YOUTUBE_URL_A]);
 		expect(runCalls[0].request.videoUrl).toBe(YOUTUBE_URL_B);
 	});

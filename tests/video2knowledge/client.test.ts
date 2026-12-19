@@ -400,7 +400,7 @@ describe("Video2KnowledgeClient.startTranscription", () => {
 		);
 	});
 
-	it.each([[[]], [[0]], [[-1]], [[1.5]], [[1, 1]]])(
+	it.each([[new Array<number>(1)], [[]], [[0]], [[-1]], [[1.5]], [[1, 1]]])(
 		"rejects invalid bilibiliPages %p before transport",
 		async (bilibiliPages) => {
 			const { transport, requests } = createTransport(() => ({
@@ -660,7 +660,7 @@ describe("Video2KnowledgeClient.startSummary", () => {
 		expect(String(requests[0].body)).not.toMatch(/cookie|token|sk-/i);
 	});
 
-	it.each([[[]], [[0]], [[-1]], [[1.5]], [[1, 1]]])(
+	it.each([[new Array<number>(1)], [[]], [[0]], [[-1]], [[1.5]], [[1, 1]]])(
 		"rejects invalid summary bilibiliPages %p before transport",
 		async (bilibiliPages) => {
 			const { transport, requests } = createTransport(() => ({

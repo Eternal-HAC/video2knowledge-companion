@@ -36,7 +36,7 @@ export function createRunGuard(options: RunGuardOptions) {
 		taskId?: string,
 	): Promise<T> {
 		const remaining = check(taskId);
-		let timer: ReturnType<typeof setTimeout> | undefined;
+		let timer: number | undefined;
 		let interrupted = false;
 		try {
 			return await new Promise<T>((resolve, reject) => {
@@ -45,12 +45,16 @@ export function createRunGuard(options: RunGuardOptions) {
 						Math.ceil(ms),
 						isCancelled ? STOP_CHECK_MS : MAX_TIMER_MS,
 					);
-					timer = setTimeout(() => {
+					timer = window.setTimeout(() => {
 						try {
 							schedule(check(taskId));
 						} catch (error: unknown) {
 							interrupted = true;
-							reject(error);
+							reject(
+								error instanceof Error
+									? error
+									: new Error("Task monitoring failed."),
+							);
 						}
 					}, delay);
 				}
@@ -62,24 +66,24 @@ export function createRunGuard(options: RunGuardOptions) {
 			if (!interrupted) check(taskId);
 			throw error;
 		} finally {
-			clearTimeout(timer);
+			window.clearTimeout(timer);
 		}
 	}
 
 	async function pause(ms: number, taskId: string): Promise<void> {
 		if (wait) return watch(() => wait(ms), taskId);
 
-		let timer: ReturnType<typeof setTimeout> | undefined;
+		let timer: number | undefined;
 		try {
 			await watch(
 				() =>
 					new Promise<void>((resolve) => {
-						timer = setTimeout(resolve, ms);
+						timer = window.setTimeout(resolve, ms);
 					}),
 				taskId,
 			);
 		} finally {
-			clearTimeout(timer);
+			window.clearTimeout(timer);
 		}
 	}
 
