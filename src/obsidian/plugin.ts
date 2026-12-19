@@ -97,12 +97,12 @@ export default class YTranscriptPlugin extends Plugin {
 		const statusBarItem = this.addStatusBarItem();
 		statusBarItem.setAttribute("role", "status");
 		statusBarItem.setAttribute("aria-live", "polite");
-		statusBarItem.style.display = "none";
+		statusBarItem.setCssStyles({ display: "none" });
 		return createTrackedLocalTaskProgressFactory(
 			new LocalTaskStatusTracker({
 				setMessage: (message) => statusBarItem.setText(message),
 				setVisible: (visible) => {
-					statusBarItem.style.display = visible ? "" : "none";
+					statusBarItem.setCssStyles({ display: visible ? "" : "none" });
 				},
 			}),
 		);
@@ -385,9 +385,7 @@ export class YTranscriptSettingTab extends PluginSettingTab {
 		this.hide();
 		const { containerEl } = this;
 		containerEl.empty();
-		containerEl.createEl("h2", {
-			text: "YouTube captions",
-		});
+		new Setting(containerEl).setName("YouTube captions").setHeading();
 		containerEl.createEl("p", {
 			text: "Open a note, run Insert YouTube transcript from the command palette and confirm a public YouTube link. No local service is required.",
 		});
@@ -459,7 +457,7 @@ export class YTranscriptSettingTab extends PluginSettingTab {
 
 		if (!Platform.isDesktopApp) return;
 
-		containerEl.createEl("h2", { text: "Local service (optional)" });
+		new Setting(containerEl).setName("Local service (optional)").setHeading();
 		containerEl.createEl("p", {
 			text: "For Bilibili or speech recognition, start Video2Knowledge on this computer, enter its address below and test the connection. Then run Insert video transcript using local service.",
 		});
