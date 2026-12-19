@@ -79,7 +79,7 @@ This command requires the desktop app, a running local service, and a DeepSeek a
 Download `main.js`, `manifest.json`, and `styles.css` from the same release and place them in:
 
 ```text
-<your-vault>/.obsidian/plugins/video2knowledge-companion/
+<your-vault>/.obsidian/plugins/video-to-knowledge-companion/
 ```
 
 Restart or reload the app, then enable **Video2Knowledge Companion** under Community plugins.
