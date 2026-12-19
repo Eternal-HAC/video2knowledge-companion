@@ -464,6 +464,7 @@ describe("YTranscriptPlugin lifecycle", () => {
 			new YTranscriptSettingTab(app, plugin).display();
 			expect(plugin.statusBarItems).toHaveLength(0);
 			expect(settings().map((entry) => entry.name)).toEqual([
+				"YouTube captions",
 				"Timestamp interval",
 				"Language",
 				"Country",
@@ -799,10 +800,12 @@ describe("YTranscriptSettingTab", () => {
 		const tab = new YTranscriptSettingTab(app, plugin);
 		tab.display();
 		expect(settings().map((setting) => setting.name)).toEqual([
+			"YouTube captions",
 			"Timestamp interval",
 			"Language",
 			"Country",
 			"Open transcript in",
+			"Local service (optional)",
 			"Local ASR service URL",
 			"Test local service",
 			"Local ASR model",
