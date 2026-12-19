@@ -73,7 +73,7 @@ jobs:
             - name: Package optional archive
               env:
                   VERSION: ${{ inputs.version }}
-              run: zip -j "video2knowledge-companion-${VERSION}.zip" main.js manifest.json styles.css
+              run: zip -j "video-to-knowledge-companion-${VERSION}.zip" main.js manifest.json styles.css
 
             - name: Create GitHub release
               env:
@@ -84,7 +84,7 @@ jobs:
                     main.js \
                     manifest.json \
                     styles.css \
-                    "video2knowledge-companion-${VERSION}.zip" \
+                    "video-to-knowledge-companion-${VERSION}.zip" \
                     --target "$GITHUB_SHA" \
                     --title "$VERSION" \
                     --generate-notes

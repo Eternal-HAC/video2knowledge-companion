@@ -4,7 +4,7 @@ Video2Knowledge Companion captures video transcripts in your notes. It can fetch
 
 The plugin preserves user-authored content by writing generated text only inside controlled transcript and summary regions.
 
-Install [Video2Knowledge Companion 0.10.0](https://github.com/Eternal-HAC/video2knowledge-companion/releases/tag/0.10.0) manually. This release requires Obsidian 0.16.0 or newer for tab and split view support.
+Install [Video2Knowledge Companion 0.10.1](https://github.com/Eternal-HAC/video2knowledge-companion/releases/tag/0.10.1) manually. This release requires Obsidian 0.16.0 or newer for tab and split view support.
 
 ## What's new in 0.10.0
 
@@ -79,7 +79,7 @@ This command requires the desktop app, a running local service, and a DeepSeek a
 Download `main.js`, `manifest.json`, and `styles.css` from the same release and place them in:
 
 ```text
-<your-vault>/.obsidian/plugins/video2knowledge-companion/
+<your-vault>/.obsidian/plugins/video-to-knowledge-companion/
 ```
 
 Restart or reload the app, then enable **Video2Knowledge Companion** under Community plugins.
