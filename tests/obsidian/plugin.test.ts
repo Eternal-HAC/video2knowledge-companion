@@ -63,6 +63,9 @@ jest.mock("obsidian", () => {
 			this.name = value;
 			return this;
 		}
+		setHeading() {
+			return this;
+		}
 		setDesc(value: string) {
 			this.description = value;
 			return this;
@@ -123,6 +126,9 @@ jest.mock("obsidian", () => {
 			const item = {
 				text: "",
 				style: { display: "" },
+				setCssStyles(styles: { display: string }) {
+					Object.assign(this.style, styles);
+				},
 				attributes: {} as Record<string, string>,
 				setText(value: string) {
 					this.text = value;
