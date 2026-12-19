@@ -102,7 +102,9 @@ export default class YTranscriptPlugin extends Plugin {
 			new LocalTaskStatusTracker({
 				setMessage: (message) => statusBarItem.setText(message),
 				setVisible: (visible) => {
-					statusBarItem.setCssStyles({ display: visible ? "" : "none" });
+					statusBarItem.setCssStyles({
+						display: visible ? "" : "none",
+					});
 				},
 			}),
 		);
@@ -457,7 +459,9 @@ export class YTranscriptSettingTab extends PluginSettingTab {
 
 		if (!Platform.isDesktopApp) return;
 
-		new Setting(containerEl).setName("Local service (optional)").setHeading();
+		new Setting(containerEl)
+			.setName("Local service (optional)")
+			.setHeading();
 		containerEl.createEl("p", {
 			text: "For Bilibili or speech recognition, start Video2Knowledge on this computer, enter its address below and test the connection. Then run Insert video transcript using local service.",
 		});
